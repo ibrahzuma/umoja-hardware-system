@@ -159,6 +159,12 @@
                     a corrected one with the figures below. Both stay in the books, with your reason, so the change
                     can be traced.
                 </div>
+                <div class="alert alert-info small d-none" id="addReceiptIntro">
+                    This invoice is already posted — <strong id="addReceiptPosted"></strong> is in the books, with
+                    <strong id="addReceiptOutstanding"></strong> still outstanding. Recording this receipt writes a
+                    plain Receipt voucher (<em>Dr the cash book / bank, Cr the customer</em>) allocated to the sale;
+                    the first posting is not touched.
+                </div>
                 <form id="confirmForm">
                     <input type="hidden" id="confirmId">
                     <div class="mb-3">
@@ -189,7 +195,7 @@
                         <input type="text" class="form-control" id="confirmReference"
                             placeholder="Bank ref, transaction ID, cheque no">
                     </div>
-                    <div class="mb-3">
+                    <div class="mb-3" id="confirmFileWrap">
                         <label class="form-label">Invoice Attachment <span class="text-muted small">(optional)</span></label>
                         <input type="file" class="form-control" id="confirmFile"
                             accept="image/*,application/pdf">
@@ -409,10 +415,22 @@
         const done = e.status === 'posted' && e.payment_status === 'confirmed';
         if (done) {
             const gone = e.sale_status === 'cancelled' || e.sale_status === 'deleted';
-            return '<small class="text-muted d-block">' + escapeHtml(e.posted_by_name || '') + '</small>'
-                + (gone ? '' : '<button class="btn btn-sm btn-outline-secondary mt-1" onclick="openCorrect(' + e.id + ')"'
+            const outstanding = Number(e.total_amount || 0) - Number(e.confirmed_amount || 0);
+            const buttons = [];
+            if (!gone && outstanding > 0) {
+                buttons.push('<button class="btn btn-sm btn-success mt-1 d-block w-100" onclick="openAddReceipt('
+                    + e.id + ')"'
+                    + ' title="Record another payment that came in against this invoice">'
+                    + '<i class="bi bi-plus-lg"></i> Add another receipt</button>');
+            }
+            if (!gone) {
+                buttons.push('<button class="btn btn-sm btn-outline-secondary mt-1 d-block w-100" onclick="openCorrect('
+                    + e.id + ')"'
                     + ' title="Wrong cash book, bank, method or amount? Reverse and re-post it">'
                     + '<i class="bi bi-pencil-square"></i> Edit payment</button>');
+            }
+            return '<small class="text-muted d-block">' + escapeHtml(e.posted_by_name || '') + '</small>'
+                + buttons.join('');
         }
 
         const parts = [
@@ -431,30 +449,41 @@
     let confirmModal;
     let confirmBranch = null;
 
-    // One modal, two jobs: posting a pending sale, or correcting a posted one.
-    let correcting = false;
-    function setMode(correct, e) {
-        correcting = correct;
-        document.getElementById('confirmTitle').innerText =
-            correct ? 'Correct Posted Payment' : 'Post Sale & Record Payment';
-        document.getElementById('confirmIntro').classList.toggle('d-none', correct);
-        document.getElementById('correctIntro').classList.toggle('d-none', !correct);
+    // One modal, three jobs: posting a pending sale, correcting a posted one,
+    // or adding a second receipt against an already-posted one.
+    let mode = 'post';   // 'post' | 'correct' | 'addReceipt'
+    function setMode(which, e) {
+        mode = which;
+        const titles = {
+            post:       'Post Sale & Record Payment',
+            correct:    'Correct Posted Payment',
+            addReceipt: 'Add Another Receipt',
+        };
+        const buttons = {
+            post:       '<i class="bi bi-check-lg"></i> Post it and record the money',
+            correct:    '<i class="bi bi-arrow-repeat"></i> Reverse and re-post with these figures',
+            addReceipt: '<i class="bi bi-plus-lg"></i> Record this receipt',
+        };
+        document.getElementById('confirmTitle').innerText = titles[which] || titles.post;
+        document.getElementById('confirmIntro').classList.toggle('d-none', which !== 'post');
+        document.getElementById('correctIntro').classList.toggle('d-none', which !== 'correct');
+        document.getElementById('addReceiptIntro').classList.toggle('d-none', which !== 'addReceipt');
         document.getElementById('correctVoucher').innerText = (e && e.voucher && e.voucher.number) || 'its voucher';
-        document.getElementById('correctReasonWrap').classList.toggle('d-none', !correct);
-        document.getElementById('correctReason').required = correct;
+        document.getElementById('correctReasonWrap').classList.toggle('d-none', which !== 'correct');
+        document.getElementById('correctReason').required = (which === 'correct');
         document.getElementById('correctReason').value = '';
-        document.getElementById('confirmFileHint').innerText = correct
+        // Attachments only apply to the first Post; a plain receipt has no invoice of its own.
+        document.getElementById('confirmFileWrap').classList.toggle('d-none', which === 'addReceipt');
+        document.getElementById('confirmFileHint').innerText = (which === 'correct')
             ? 'Optional — only to replace the invoice already attached.'
             : 'A picture or PDF of the invoice, if you have one on hand — can be added later.';
-        document.getElementById('confirmSubmit').innerHTML = correct
-            ? '<i class="bi bi-arrow-repeat"></i> Reverse and re-post with these figures'
-            : '<i class="bi bi-check-lg"></i> Post it and record the money';
+        document.getElementById('confirmSubmit').innerHTML = buttons[which] || buttons.post;
     }
 
     function openCorrect(id) {
         const e = entries.find(x => x.id === id);
         if (!e) return;
-        setMode(true, e);
+        setMode('correct', e);
         document.getElementById('confirmId').value = e.id;
         document.getElementById('confirmInvoice').value = e.invoice_number + '  -  ' + e.customer_name;
         document.getElementById('confirmAmount').value = e.confirmed_amount;
@@ -476,7 +505,7 @@
     function openConfirm(id) {
         const e = entries.find(x => x.id === id);
         if (!e) return;
-        setMode(false, e);
+        setMode('post', e);
         document.getElementById('confirmId').value = e.id;
         document.getElementById('confirmInvoice').value =
             e.invoice_number + '  -  ' + e.customer_name;
@@ -504,7 +533,8 @@
         ev.preventDefault();
         const id = document.getElementById('confirmId').value;
         const file = document.getElementById('confirmFile').files[0];
-        if (correcting) {
+
+        if (mode === 'correct') {
             const reason = document.getElementById('correctReason').value.trim();
             if (!reason) {
                 Swal.fire('Give a reason', 'Say why the posting is being corrected.', 'info');
@@ -539,17 +569,43 @@
             }
             return;
         }
-        if (!file) {
-            Swal.fire('Attach the invoice', 'A confirmed payment needs its invoice attached.', 'info');
+
+        if (mode === 'addReceipt') {
+            const body = {
+                method:    document.getElementById('confirmMethod').value,
+                amount:    document.getElementById('confirmAmount').value,
+                account:   document.getElementById('confirmAccount').value,
+                reference: document.getElementById('confirmReference').value,
+            };
+            try {
+                const res = await fetch('/api/sales-ledger/' + id + '/add_receipt/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json',
+                               'X-CSRFToken': '{{ csrf_token }}' },
+                    body: JSON.stringify(body)
+                });
+                if (res.ok) {
+                    confirmModal.hide();
+                    Swal.fire('Recorded', 'The receipt is in the books against this invoice.', 'success');
+                    loadEntries();
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    Swal.fire('Not recorded', err.detail || 'Could not record the receipt', 'error');
+                }
+            } catch (e) {
+                console.error(e);
+                Swal.fire('Error', 'Could not record the receipt', 'error');
+            }
             return;
         }
 
+        // mode === 'post'
         const body = new FormData();
         body.append('method', document.getElementById('confirmMethod').value);
         body.append('amount', document.getElementById('confirmAmount').value);
         body.append('account', document.getElementById('confirmAccount').value);
         body.append('reference', document.getElementById('confirmReference').value);
-        body.append('invoice_document', file);
+        if (file) body.append('invoice_document', file);
 
         try {
             const res = await fetch('/api/sales-ledger/' + id + '/post_entry/', {
@@ -569,6 +625,31 @@
             console.error(e);
             Swal.fire('Error', 'Could not post the sale', 'error');
         }
+    }
+
+    function openAddReceipt(id) {
+        const e = entries.find(x => x.id === id);
+        if (!e) return;
+        setMode('addReceipt', e);
+        document.getElementById('confirmId').value = e.id;
+        document.getElementById('confirmInvoice').value = e.invoice_number + '  -  ' + e.customer_name;
+        const outstanding = Number(e.total_amount || 0) - Number(e.confirmed_amount || 0);
+        document.getElementById('confirmAmount').value = outstanding > 0 ? outstanding : '';
+        document.getElementById('confirmMethod').value = 'bank';
+        confirmBranch = null;
+        MoneyAccounts.fill(document.getElementById('confirmAccount'), 'bank', null, null);
+        document.getElementById('confirmAccountHint').innerText =
+            'The cash book or bank this next payment went into.';
+        document.getElementById('addReceiptOutstanding').innerText =
+            'TZS ' + Math.round(outstanding).toLocaleString();
+        document.getElementById('addReceiptPosted').innerText =
+            'TZS ' + Math.round(e.confirmed_amount || 0).toLocaleString();
+        document.getElementById('confirmReference').value = '';
+        document.getElementById('confirmFile').value = '';
+        if (!confirmModal) {
+            confirmModal = new bootstrap.Modal(document.getElementById('confirmModal'));
+        }
+        confirmModal.show();
     }
 
     async function decide(id, what) {

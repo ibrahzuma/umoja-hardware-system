@@ -24,7 +24,7 @@ from apps.core.notify import notify
 from apps.core.models import SystemSettings
 from .credit import credit_balances, available_credit, pending_credit_use, spendable_credit
 from .statements import profit_and_loss, cash_flow, balance_sheet, period_from
-from .sales_ledger import post_to_books, till_account, correct_posting
+from .sales_ledger import post_to_books, till_account, correct_posting, add_additional_receipt
 from django.urls import reverse_lazy
 from django.views.generic import ListView, CreateView, TemplateView
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
@@ -858,8 +858,49 @@ class SalesLedgerViewSet(viewsets.ReadOnlyModelViewSet):
         """
         entry = self.get_object()
         if entry.status == 'posted' and entry.payment_status == 'confirmed':
-            return Response({'detail': 'That sale is already posted and paid.'}, status=400)
+            outstanding = (entry.total_amount or 0) - (entry.confirmed_amount or 0)
+            if outstanding > 0:
+                return Response({'detail': (
+                    f'This sale is already posted — {entry.confirmed_amount:,.0f} is '
+                    f'in the books. Use "Add another receipt" to record the '
+                    f'remaining {outstanding:,.0f}.')}, status=400)
+            return Response({'detail': 'That sale is already posted and fully paid.'}, status=400)
         return self._post_entry(request, entry)
+
+    @action(detail=True, methods=['post'])
+    def add_receipt(self, request, pk=None):
+        """Record a further payment received against an already-posted sale.
+
+        One invoice is sometimes paid into two different accounts (part in
+        NMB, the rest in CRDB). The first Post takes the sale into the books
+        and records the first payment; this call adds the next one, as a
+        plain Receipt voucher allocated to the sale's posted Sales voucher.
+        Needs a method, the cash book / bank the money went into, and an
+        amount within what is still outstanding on the entry.
+        """
+        entry = self.get_object()
+        method = (request.data.get('method') or '').strip()
+        raw_account = request.data.get('account')
+        account = (LedgerAccount.objects
+                   .filter(pk=raw_account, kind__in=LedgerAccount.MONEY_KINDS,
+                           is_group=False, is_active=True).first()
+                   if str(raw_account or '').isdigit() else None)
+        try:
+            amount = Decimal(str(request.data.get('amount') or 0))
+        except (InvalidOperation, TypeError):
+            return Response({'detail': 'That amount is not a number.'}, status=400)
+        try:
+            add_additional_receipt(
+                entry, request.user, method=method, account=account, amount=amount,
+                reference=(request.data.get('reference') or '').strip()[:100],
+                request=request)
+        except ValidationError as exc:
+            detail = exc.detail.get('detail', exc.detail) if isinstance(exc.detail, dict) else exc.detail
+            if isinstance(detail, (list, tuple)):
+                detail = ' '.join(str(d) for d in detail)
+            return Response({'detail': str(detail)}, status=400)
+        entry = self.get_queryset().get(pk=entry.pk)
+        return Response(self.get_serializer(entry).data)
 
     @transaction.atomic
     def _post_entry(self, request, entry):

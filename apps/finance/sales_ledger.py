@@ -362,6 +362,102 @@ def post_to_books(entry, user, request=None, allow_repost=False):
     return voucher
 
 
+def add_additional_receipt(entry, user, *, method, account, amount, reference='', request=None):
+    """Record a second (or third…) payment received against an already-posted sale.
+
+    The till sometimes takes one invoice as two payments into two different
+    cash books — e.g. 200k into NMB and the rest into CRDB. The first Post
+    takes the sale into the books and writes the first payment. Any further
+    payment is a plain Receipt: `Dr <money>  Cr <customer / Walk-in Debtors>`,
+    allocated against the posted Sales voucher. The sale itself is not touched.
+
+    Raises DRF `ValidationError` if the sale is not yet posted, if the receipt
+    would carry the invoice over its total, or if the books refuse it (closed
+    period, wrong account kind). Updates the entry's running
+    `confirmed_amount` so the "cash not confirmed" tile reflects what is still
+    on Walk-in Debtors / the customer's ledger.
+    """
+    from django.db import transaction
+    from django.utils import timezone
+    from rest_framework.exceptions import ValidationError
+    from .posting import VoucherPostingService, VoucherValidationError
+    from .vouchers import open_the_books, post_voucher
+    from .models import LedgerAccount
+
+    if entry.status != 'posted':
+        raise ValidationError({'detail': 'Post the sale first, then add the second payment.'})
+    sales_voucher = books_voucher(entry)
+    if sales_voucher is None:
+        raise ValidationError({'detail': 'This sale has no live voucher to add a receipt to.'})
+
+    valid_methods = dict(SalesLedgerEntry.CONFIRMED_METHODS)
+    if method not in valid_methods:
+        raise ValidationError({'detail': 'Say how the money came in: ' + ', '.join(valid_methods)})
+
+    if account is None:
+        raise ValidationError({'detail': 'Pick the cash book or bank account the money went into.'})
+    if account.kind not in LedgerAccount.MONEY_KINDS or account.is_group or not account.is_active:
+        raise ValidationError({'detail': 'Pick an active cash book or bank account.'})
+
+    amount = Decimal(str(amount or 0))
+    if amount <= 0:
+        raise ValidationError({'detail': 'A receipt has to be more than nothing.'})
+
+    outstanding = Decimal(entry.total_amount or 0) - Decimal(entry.confirmed_amount or 0)
+    if amount > outstanding:
+        raise ValidationError({'detail': (
+            f'The invoice is {entry.total_amount:,.0f}, with {entry.confirmed_amount:,.0f} '
+            f'already in the books — only {outstanding:,.0f} is still outstanding.')})
+
+    customer_ledger = _customer_ledger(entry) or _ledger('asset', 'Walk-in Debtors')
+    who = entry.customer_name or 'Walk-in Customer'
+    today = timezone.localdate()
+
+    with transaction.atomic():
+        open_the_books()
+        lines = [
+            {'account': account.id, 'side': 'debit', 'amount': str(amount),
+             'narration': f'Received ({valid_methods.get(method, method)})'
+                          + (f' {reference}' if reference else '')},
+            {'account': customer_ledger.id, 'side': 'credit', 'amount': str(amount),
+             'narration': f'Settled by {who} against {entry.invoice_number}',
+             # Allocate to the till sale when there is one; Walk-in Debtors has
+             # no outstanding list of its own, so there is nothing to allocate.
+             'allocations': ([{'sale': entry.sale_id, 'amount': str(amount)}]
+                             if (customer_ledger.kind == 'customer' and entry.sale_id)
+                             else [])},
+        ]
+        voucher = post_voucher(
+            'receipt', today,
+            f'Additional receipt against {entry.invoice_number} ({who})',
+            lines, user, request=request, reference=entry.invoice_number,
+            draft_only=True,
+        )
+        voucher.branch_id = entry.branch_id
+        voucher.save(update_fields=['branch'])
+        try:
+            VoucherPostingService(voucher, user, request).post()
+        except VoucherValidationError as exc:
+            raise ValidationError({'detail': ' '.join(str(e) for e in exc.errors)})
+        voucher.refresh_from_db()
+
+        entry.confirmed_amount = (entry.confirmed_amount or Decimal('0')) + amount
+        entry.confirmed_method = method
+        entry.confirmed_account = account
+        entry.confirmed_reference = reference or entry.confirmed_reference
+        entry.confirmed_by = user
+        entry.confirmed_at = timezone.now()
+        stamp = timezone.localtime().strftime('%Y-%m-%d %H:%M')
+        actor = user.get_full_name() or user.username
+        line = (f"[{stamp}] Additional receipt by {actor}: "
+                f"{valid_methods.get(method, method)} {amount:,.0f} into {account.name}"
+                + (f' (ref {reference})' if reference else ''))
+        entry.note = f"{entry.note}\n{line}".strip() if entry.note else line
+        entry.save()
+
+    return voucher
+
+
 def correct_posting(entry, user, *, method, account, amount, reference='', reason='',
                     document=None, request=None):
     """Fix a posted sale's payment: the wrong cash book or bank, the wrong
