@@ -848,9 +848,10 @@ class SalesLedgerViewSet(viewsets.ReadOnlyModelViewSet):
         """Take the sale into the books and record the money, in one step.
 
         Accounts do one thing to a sale: satisfy themselves it is real, say how
-        the money came in, attach the invoice, and post it. Two buttons only
-        invited half-done rows, so the method and the attachment are required
-        here and the figures freeze on the same click.
+        the money came in, and post it. The method is required so the P&L and
+        the cash flow pick the figure up the right way; an invoice attachment
+        is optional (not every till payment comes with one on hand — the slip
+        can be uploaded later from the Correct dialog).
 
         An entry posted before this became one action can still be completed:
         the posting is left as it was and only the money is recorded.
@@ -872,8 +873,6 @@ class SalesLedgerViewSet(viewsets.ReadOnlyModelViewSet):
             )
 
         document = request.FILES.get('invoice_document')
-        if document is None and not entry.invoice_document:
-            return Response({'detail': 'Attach the invoice for this sale.'}, status=400)
 
         # Where the money went: what Accounts picked, else what the seller said.
         raw_account = request.data.get('account')

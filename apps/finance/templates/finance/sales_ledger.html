@@ -190,10 +190,10 @@
                             placeholder="Bank ref, transaction ID, cheque no">
                     </div>
                     <div class="mb-3">
-                        <label class="form-label">Invoice Attachment <span class="text-danger" id="confirmFileStar">*</span></label>
+                        <label class="form-label">Invoice Attachment <span class="text-muted small">(optional)</span></label>
                         <input type="file" class="form-control" id="confirmFile"
-                            accept="image/*,application/pdf" required>
-                        <small class="text-muted" id="confirmFileHint">A picture or PDF of the invoice for this payment.</small>
+                            accept="image/*,application/pdf">
+                        <small class="text-muted" id="confirmFileHint">A picture or PDF of the invoice, if you have one on hand — can be added later.</small>
                     </div>
                     <div class="mb-3 d-none" id="correctReasonWrap">
                         <label class="form-label">Reason for the correction <span class="text-danger">*</span></label>
@@ -443,11 +443,9 @@
         document.getElementById('correctReasonWrap').classList.toggle('d-none', !correct);
         document.getElementById('correctReason').required = correct;
         document.getElementById('correctReason').value = '';
-        document.getElementById('confirmFile').required = !correct;
-        document.getElementById('confirmFileStar').classList.toggle('d-none', correct);
         document.getElementById('confirmFileHint').innerText = correct
-            ? 'Optional - only to replace the invoice already attached.'
-            : 'A picture or PDF of the invoice for this payment.';
+            ? 'Optional — only to replace the invoice already attached.'
+            : 'A picture or PDF of the invoice, if you have one on hand — can be added later.';
         document.getElementById('confirmSubmit').innerHTML = correct
             ? '<i class="bi bi-arrow-repeat"></i> Reverse and re-post with these figures'
             : '<i class="bi bi-check-lg"></i> Post it and record the money';
