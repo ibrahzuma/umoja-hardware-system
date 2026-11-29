@@ -44,7 +44,10 @@
             const opt = document.createElement('option');
             opt.value = a.id;
             opt.dataset.kind = a.kind;
-            opt.textContent = a.name + (a.code ? ' (' + a.code + ')' : '');
+            // Just the account name — the internal ledger code (BK-0002 etc.)
+            // is of no use to the person picking a bank account and only made
+            // the dropdown noisier.
+            opt.textContent = a.name;
             select.appendChild(opt);
         });
         if (!rows.length) {
