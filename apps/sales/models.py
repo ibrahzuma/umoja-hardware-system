@@ -79,6 +79,10 @@ class Sale(models.Model):
     lp_number = models.CharField("LP No.", max_length=50, blank=True)
     pi_number = models.CharField("PI No.", max_length=50, blank=True)
     order_number = models.CharField("Order No.", max_length=50, blank=True)
+    # Who actually served the customer at the counter. `user` is the logged-in
+    # cashier — several sellers often share one login — so the person on the
+    # invoice is captured in their own right.
+    salesperson_name = models.CharField("Sales Person", max_length=100, blank=True, default='')
     total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     discount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00,

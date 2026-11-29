@@ -75,7 +75,7 @@ class SaleSerializer(serializers.ModelSerializer):
             'id', 'invoice_number', 'status', 'branch', 'godown', 'godown_name', 'user','created_by_name',
             'customer', 'customer_name',
             'customer_tin', 'customer_vrn', 'customer_phone', 'customer_address',
-            'lp_number', 'pi_number', 'order_number',
+            'lp_number', 'pi_number', 'order_number', 'salesperson_name',
             'total_amount', 'discount', 'total_weight', 'unweighed_items', 'created_at', 'items', 'items_response', 'payment_details',
             'amount_paid', 'balance', 'payment_status', 'money_accounts', 'accounts', 'approved_by', 'approved_by_name',
             'approved_at', 'dispatch_manager', 'dispatch_manager_name', 'store_keeper',
@@ -151,6 +151,18 @@ class SaleSerializer(serializers.ModelSerializer):
         dispatch — this only refuses to promise goods the branch does not have,
         counting what earlier undispatched sales have already spoken for.
         """
+        # Sales Person — the counter staff's own name, required on a new sale
+        # so the invoice always says who served the customer (the logged-in
+        # user is often shared across several sellers). Leave it alone on
+        # updates so historical sales keyed before this existed are untouched.
+        if self.instance is None:
+            seller = (attrs.get('salesperson_name') or '').strip()
+            if not seller:
+                raise serializers.ValidationError({
+                    'salesperson_name': 'Enter the name of the sales person serving the customer.',
+                })
+            attrs['salesperson_name'] = seller
+
         # PI No. is unique across sales — a repeat is a keying mistake and
         # must be rejected rather than filed twice against the same supplier
         # bill. Blank is fine (most sales have none).

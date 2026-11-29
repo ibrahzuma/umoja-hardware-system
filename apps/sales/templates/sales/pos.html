@@ -224,6 +224,17 @@
                         <div id="customerAccountNotice" class="mt-2 d-none small p-2 rounded"></div>
                     </div>
 
+                    <!-- Who actually served the customer at the counter. Several
+                         sellers often share one login, so the name on the invoice
+                         is captured in its own right rather than read off the login. -->
+                    <div class="mb-3">
+                        <label class="form-label">Sales Person <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" id="salespersonName"
+                               autocomplete="off" required
+                               placeholder="Name of the person serving the customer">
+                        <div class="form-text">Printed on the invoice.</div>
+                    </div>
+
                     <!-- Document reference numbers kept against the sale. -->
                     <div class="row g-2 mb-3">
                         <div class="col-4">
@@ -755,7 +766,7 @@
         if (disc) disc.value = 0;
         const sel = document.getElementById('customerSelect');
         if (sel) sel.value = '';
-        ['lpNumber', 'piNumber', 'orderNumber', 'walkinName'].forEach(id => {
+        ['lpNumber', 'piNumber', 'orderNumber', 'walkinName', 'salespersonName'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.value = '';
         });
@@ -883,6 +894,12 @@
 
         const customer = resolveCustomer();
 
+        const seller = (document.getElementById('salespersonName').value || '').trim();
+        if (!seller) {
+            Swal.fire('Sales Person', 'Enter the name of the sales person serving the customer.', 'info');
+            return;
+        }
+
         const account = document.getElementById('receivedInto').value;
         if (payAmount > 0 && !account) {
             Swal.fire('Received Into', 'Pick the cash book or bank account the money goes into.', 'info');
@@ -894,6 +911,7 @@
             godown: currentGodown,
             customer: customer.id,
             customer_name: customer.name,
+            salesperson_name: seller,
             lp_number: (document.getElementById('lpNumber').value || '').trim(),
             pi_number: (document.getElementById('piNumber').value || '').trim(),
             order_number: (document.getElementById('orderNumber').value || '').trim(),

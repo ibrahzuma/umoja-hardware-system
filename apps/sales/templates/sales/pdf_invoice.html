@@ -249,6 +249,12 @@
                         <td class="meta-value">{{ sale.order_number }}</td>
                     </tr>
                     {% endif %}
+                    {% if sale.salesperson_name %}
+                    <tr>
+                        <td class="meta-label">Sales Person</td>
+                        <td class="meta-value">{{ sale.salesperson_name }}</td>
+                    </tr>
+                    {% endif %}
                 </table>
             </td>
         </tr>

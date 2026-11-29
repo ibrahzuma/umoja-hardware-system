@@ -464,6 +464,11 @@
                 <span>Customer:</span>
                 <span>${escHtml(sale.customer_name || '')}</span>
             </div>
+            ${sale.salesperson_name ? `
+            <div class="d-flex justify-content-between mb-1">
+                <span>Sales Person:</span>
+                <span>${escHtml(sale.salesperson_name)}</span>
+            </div>` : ''}
             ${sale.customer_tin ? `
             <div class="d-flex justify-content-between mb-1 small text-muted">
                 <span>TIN:</span><span>${escHtml(sale.customer_tin)}</span>
@@ -573,7 +578,7 @@
               <tr><td class="k">Customer</td><td class="r">${esc(s.customer_name)}</td></tr>
               ${s.customer_tin ? `<tr><td class="k">TIN</td><td class="r">${esc(s.customer_tin)}</td></tr>` : ''}
               ${s.customer_vrn ? `<tr><td class="k">VRN</td><td class="r">${esc(s.customer_vrn)}</td></tr>` : ''}
-              <tr><td class="k">Seller</td><td class="r">${esc(s.created_by_name || '')}</td></tr>
+              <tr><td class="k">Sales Person</td><td class="r">${esc(s.salesperson_name || s.created_by_name || '')}</td></tr>
             </table>
             <div class="sec">Cash Book / Bank Book</div>
             <table>
