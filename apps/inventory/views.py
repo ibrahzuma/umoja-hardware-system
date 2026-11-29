@@ -27,7 +27,35 @@ from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from apps.core.models import SystemActivity
 from apps.core.notify import notify
 from . import movements
-from apps.users.permissions import IsStoreManager, IsStoreKeeper, IsStockController, IsAfisaUgavi, CanManageFleet, CanHandleGRN, CanManagePurchaseOrders, IsAdminOrSuperUser
+from apps.users.permissions import IsStoreManager, IsStoreKeeper, IsStockController, IsAfisaUgavi, CanManageFleet, CanHandleGRN, CanManagePurchaseOrders, IsAdminOrSuperUser, is_privileged
+
+
+def _guard_backdate(user, submitted, *, field='date'):
+    """Only admins may key a date other than today — the staff keep today's date.
+
+    Nothing changes for an entry left on today's date (the model default); a
+    non-admin trying to back-date gets 403 with a clear message.
+    """
+    from datetime import date, datetime
+    if submitted is None:
+        return
+    if isinstance(submitted, datetime):
+        submitted = submitted.date()
+    elif isinstance(submitted, str):
+        try:
+            submitted = datetime.fromisoformat(submitted.replace('Z', '+00:00')).date()
+        except ValueError:
+            try:
+                submitted = date.fromisoformat(submitted[:10])
+            except ValueError:
+                return
+    if submitted == date.today():
+        return
+    if not is_privileged(user):
+        from rest_framework.exceptions import PermissionDenied
+        raise PermissionDenied(
+            f'Only an admin can back-date this entry. Leave the {field} on today, or ask an admin to key it.'
+        )
 
 class BranchViewSet(viewsets.ModelViewSet):
     queryset = Branch.objects.all()
@@ -285,9 +313,10 @@ class PurchaseViewSet(viewsets.ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         payload = request.data.copy()
+        _guard_backdate(request.user, payload.get('date_purchased'), field='purchase date')
         serializer = self.get_serializer(data=payload)
         serializer.is_valid(raise_exception=True)
-        
+
         with transaction.atomic():
             # total_cost is computed (read-only in the serializer) so clients
             # only send quantity + unit_cost.
@@ -406,8 +435,14 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated, CanManagePurchaseOrders]
 
     def perform_create(self, serializer):
+        _guard_backdate(self.request.user, self.request.data.get('order_date'), field='order date')
         po = serializer.save(created_by=self.request.user)
         _offer_supplier_credit(po, self.request.user)
+
+    def perform_update(self, serializer):
+        if 'order_date' in self.request.data:
+            _guard_backdate(self.request.user, self.request.data.get('order_date'), field='order date')
+        serializer.save()
 
     @action(detail=False, methods=['GET'])
     def supplier_credit(self, request):

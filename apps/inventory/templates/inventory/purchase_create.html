@@ -23,6 +23,15 @@
                         </select>
                     </div>
                 </div>
+                {% if user.is_superuser or user.is_admin_role %}
+                <div class="row mb-3">
+                    <div class="col-md-6">
+                        <label class="form-label">Purchase date</label>
+                        <input type="date" class="form-control" id="purchaseDate">
+                        <div class="form-text">Leave on today, or back-date for a purchase from before the system was running.</div>
+                    </div>
+                </div>
+                {% endif %}
 
                 <div class="card bg-light mb-3">
                     <div class="card-body">
@@ -120,6 +129,8 @@
     document.addEventListener('DOMContentLoaded', async () => {
         await fetchData();
         document.getElementById('itemForm').addEventListener('submit', addItem);
+        const dateEl = document.getElementById('purchaseDate');
+        if (dateEl && !dateEl.value) dateEl.value = new Date().toISOString().slice(0, 10);
     });
 
     async function fetchData() {
@@ -215,6 +226,8 @@
             supplier, branch, status: 'draft',
             items_input: lineItems.map(i => ({ product: i.product, quantity: i.quantity, unit: i.unit, unit_cost: i.unit_cost }))
         };
+        const dateEl = document.getElementById('purchaseDate');
+        if (dateEl && dateEl.value) payload.order_date = dateEl.value;
         try {
             const res = await fetch('/api/purchase-orders/', {
                 method: 'POST',

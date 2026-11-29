@@ -2,6 +2,7 @@ from decimal import Decimal
 from django.db import models
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.utils import timezone
 from simple_history.models import HistoricalRecords
 import random
 import string
@@ -183,7 +184,8 @@ class Purchase(models.Model):
     quantity = models.PositiveIntegerField()
     unit_cost = models.DecimalField(max_digits=10, decimal_places=2)
     total_cost = models.DecimalField(max_digits=12, decimal_places=2)
-    date_purchased = models.DateTimeField(auto_now_add=True)
+    # Defaults to now, but editable so an admin can key an old purchase in with its real date.
+    date_purchased = models.DateTimeField(default=timezone.now)
     # This model records inbound stock. In a real app we might have a 'PurchaseOrder' parent.
     # For simplicity, we record individual line item purchases or simple records.
     # User asked for "Purchases (Supplier orders)". I will keep it simple.
@@ -236,7 +238,8 @@ class PurchaseOrder(models.Model):
     godown = models.ForeignKey(Godown, on_delete=models.SET_NULL, null=True, blank=True,
                                related_name='purchase_orders',
                                help_text="Where the goods are received (blank: the branch's default godown)")
-    order_date = models.DateField(auto_now_add=True)
+    # Defaults to today, but editable so an admin can key an old order in with its real date.
+    order_date = models.DateField(default=timezone.localdate)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
     total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
