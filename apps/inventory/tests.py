@@ -654,6 +654,7 @@ class GodownTest(TestCase):
     def sell(self, user, godown, qty):
         self.client.force_login(user)
         body = {'branch': self.mwanza.id, 'customer_name': 'Walk-in',
+                'salesperson_name': 'Till Rep',
                 'items': [{'product': self.cement.id, 'quantity': qty}]}
         if godown is not None:
             body['godown'] = godown.id

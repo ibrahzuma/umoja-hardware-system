@@ -235,6 +235,17 @@
                         <div class="form-text">Printed on the invoice.</div>
                     </div>
 
+                    {% if user.is_superuser or user.is_admin_role %}
+                    <!-- Admin-only: back-date the sale (e.g. keying in an invoice
+                         from last week after the fact). Staff cannot see this; the
+                         sale lands on today's date for them. -->
+                    <div class="mb-3">
+                        <label class="form-label">Sale date</label>
+                        <input type="date" class="form-control" id="saleDate">
+                        <div class="form-text">Leave on today, or back-date for a sale from before today.</div>
+                    </div>
+                    {% endif %}
+
                     <!-- Document reference numbers kept against the sale. -->
                     <div class="row g-2 mb-3">
                         <div class="col-4">
@@ -298,6 +309,12 @@
     document.addEventListener('DOMContentLoaded', async () => {
         await fetchInitialData();
         updateCartUI();
+
+        // Admin-only Sale Date box starts on today.
+        const saleDateEl = document.getElementById('saleDate');
+        if (saleDateEl && !saleDateEl.value) {
+            saleDateEl.value = new Date().toISOString().slice(0, 10);
+        }
 
         // Listeners. Typing in the main box opens the item list already searched.
         searchInput.addEventListener('input', () => {
@@ -766,7 +783,7 @@
         if (disc) disc.value = 0;
         const sel = document.getElementById('customerSelect');
         if (sel) sel.value = '';
-        ['lpNumber', 'piNumber', 'orderNumber', 'walkinName', 'salespersonName'].forEach(id => {
+        ['lpNumber', 'piNumber', 'orderNumber', 'walkinName', 'salespersonName', 'saleDate'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.value = '';
         });
@@ -927,6 +944,15 @@
                 account: payAmount > 0 ? account : null
             }
         };
+        // Admin back-date: send as midnight local time if the field is on screen
+        // and not today. Staff don't see the field and default-today never ships.
+        const saleDateEl = document.getElementById('saleDate');
+        if (saleDateEl && saleDateEl.value) {
+            const today = new Date().toISOString().slice(0, 10);
+            if (saleDateEl.value !== today) {
+                saleData.created_at = saleDateEl.value + 'T00:00:00';
+            }
+        }
 
         try {
             const response = await fetch('/api/sales/', {

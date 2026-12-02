@@ -140,6 +140,16 @@
                         </select>
                     </div>
 
+                    {% if user.is_superuser or user.is_admin_role %}
+                    <!-- Admin back-date: leave on today for the normal case, or key
+                         in the day the goods really left the shelf for an old delivery. -->
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">Dispatch date</label>
+                        <input type="date" class="form-control" id="dispatchDate">
+                        <div class="form-text small">Leave on today, or back-date for a delivery that went out earlier.</div>
+                    </div>
+                    {% endif %}
+
                     <div class="mb-3">
                         <label class="form-label fw-bold">Select Vehicle</label>
                         <select class="form-select mb-2" id="vehicleSelect">
@@ -200,7 +210,8 @@
             document.getElementById('countApproved').innerText = approved.length;
             const today = new Date().toDateString();
             document.getElementById('countDispatched').innerText = dispatched.filter(o => {
-                return new Date(o.created_at).toDateString() === today; // Approximation, better if dispatched_at exists
+                const stamp = o.dispatched_at || o.created_at;
+                return new Date(stamp).toDateString() === today;
             }).length;
 
             renderTable([...approved, ...dispatched]);
@@ -333,6 +344,8 @@
                     </tr>`;
             }).join('');
         }
+        const dateEl = document.getElementById('dispatchDate');
+        if (dateEl) dateEl.value = new Date().toISOString().slice(0, 10);
         dispatchModal.show();
     }
 
@@ -368,12 +381,21 @@
         }
 
         try {
-            const res = await api.post(`/api/sales/${id}/dispatch_order/`, {
+            const payload = {
                 store_keeper: keeperId,
                 vehicle_id: vehicleId,
                 lorry_info: lorryInfo,
                 deliveries: deliveries
-            });
+            };
+            // Admin back-date: only send if the box is on-screen and not today.
+            const dateEl = document.getElementById('dispatchDate');
+            if (dateEl && dateEl.value) {
+                const today = new Date().toISOString().slice(0, 10);
+                if (dateEl.value !== today) {
+                    payload.dispatched_at = dateEl.value + 'T00:00:00';
+                }
+            }
+            const res = await api.post(`/api/sales/${id}/dispatch_order/`, payload);
             dispatchModal.hide();
             const full = !res || res.fully_delivered !== false;
             Swal.fire(full ? 'Dispatched!' : 'Partly delivered',

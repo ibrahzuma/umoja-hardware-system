@@ -1,5 +1,6 @@
 from django.db import models
 from django.conf import settings
+from django.utils import timezone
 from simple_history.models import HistoricalRecords
 
 class Customer(models.Model):
@@ -87,7 +88,13 @@ class Sale(models.Model):
     total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     discount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00,
                                    help_text="Flat discount applied to this sale")
-    created_at = models.DateTimeField(auto_now_add=True)
+    # Defaults to now, but editable so an admin can key an old sale in with its
+    # real date (the books' Sales voucher is then dated on the sale).
+    created_at = models.DateTimeField(default=timezone.now)
+    # The day the goods actually left the shelf. Set when the Store Keeper
+    # presses Dispatch; an admin may back-date it to the real day. Null until
+    # dispatched.
+    dispatched_at = models.DateTimeField(null=True, blank=True)
     history = HistoricalRecords()
 
     class Meta:

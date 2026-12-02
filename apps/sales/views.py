@@ -314,6 +314,39 @@ class SaleViewSet(viewsets.ModelViewSet):
         # 2. Update Sale Status
         sale.status = 'dispatched' if fully_delivered else 'partial'
         sale.store_keeper = store_keeper
+        # Dispatch date: today unless an admin says otherwise (e.g. keying in
+        # an old delivery after the fact). Staff cannot back-date.
+        from django.utils import timezone as _tz
+        from datetime import date as _date, datetime as _datetime
+        from apps.users.permissions import is_privileged
+        raw_date = request.data.get('dispatched_at')
+        dispatched_at = _tz.now()
+        if raw_date:
+            if not is_privileged(request.user):
+                from rest_framework.response import Response
+                from rest_framework import status
+                return Response({'error': 'Only an admin can back-date a dispatch.'},
+                                status=status.HTTP_403_FORBIDDEN)
+            try:
+                parsed = _datetime.fromisoformat(str(raw_date).replace('Z', '+00:00'))
+                if _tz.is_naive(parsed):
+                    parsed = _tz.make_aware(parsed, _tz.get_current_timezone())
+                dispatched_at = parsed
+            except ValueError:
+                try:
+                    day = _date.fromisoformat(str(raw_date)[:10])
+                    dispatched_at = _tz.make_aware(
+                        _datetime.combine(day, _datetime.min.time()),
+                        _tz.get_current_timezone())
+                except ValueError:
+                    from rest_framework.response import Response
+                    from rest_framework import status
+                    return Response({'error': 'That dispatch date is not a valid date.'},
+                                    status=status.HTTP_400_BAD_REQUEST)
+        # Keep the earliest dispatch time for a partial order (the first time
+        # anything from this sale left the shelf); overwrite only on back-dating.
+        if sale.dispatched_at is None or raw_date:
+            sale.dispatched_at = dispatched_at
         if vehicle_id:
             sale.vehicle_id = vehicle_id
             v = Vehicle.objects.get(id=vehicle_id)

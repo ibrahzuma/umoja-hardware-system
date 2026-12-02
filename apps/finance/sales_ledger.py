@@ -155,6 +155,9 @@ def sync_sale(sale):
         entry.methods = methods
         entry.cost_of_sales = cost
         entry.commission_total = commission
+        # Follow a back-dated sale: the Sales voucher will be dated here.
+        if sale.created_at:
+            entry.sale_date = sale.created_at.date()
 
     entry.save()
     return entry

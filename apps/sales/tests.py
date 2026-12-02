@@ -134,6 +134,7 @@ class TillChangesTest(TestCase):
 
     def sell(self, lines, **payment):
         body = {'branch': self.branch.id, 'customer_name': 'Walk-in Customer',
+                'salesperson_name': 'Till Rep',
                 'items': [{'product': p.id, 'quantity': q, **({'price_at_sale': pr} if pr is not None else {})}
                           for p, q, pr in lines]}
         if payment:
@@ -250,7 +251,7 @@ class WalkinNameIsReferenceOnlyTest(TestCase):
         self.client.force_login(self.rep)
 
     def sell(self, **extra):
-        body = {'branch': self.branch.id,
+        body = {'branch': self.branch.id, 'salesperson_name': 'Till Rep',
                 'items': [{'product': self.cement.id, 'quantity': 1}], **extra}
         return self.client.post('/api/sales/', body, content_type='application/json')
 
@@ -308,6 +309,7 @@ class ConvertPaymentTest(TestCase):
 
     def _make_sale(self, paid=False):
         body = {'branch': self.branch.id, 'customer_name': 'Walk-in Customer',
+                'salesperson_name': 'Till Rep',
                 'items': [{'product': self.cement.id, 'quantity': 1}]}
         if paid:
             body['payment_details'] = {'amount': '20000', 'method': 'cash'}
@@ -676,7 +678,8 @@ class SaleListPrintSlipDataTest(TestCase):
 
     def _make_sale(self, paid=False, pi=''):
         body = {'branch': self.branch.id, 'customer_name': 'Walk-in Customer',
-                'pi_number': pi, 'items': [{'product': self.cement.id, 'quantity': 1}]}
+                'salesperson_name': 'Till Rep', 'pi_number': pi,
+                'items': [{'product': self.cement.id, 'quantity': 1}]}
         if paid:
             body['payment_details'] = {'amount': '20000', 'method': 'cash'}
         res = self.client.post('/api/sales/', body, content_type='application/json')

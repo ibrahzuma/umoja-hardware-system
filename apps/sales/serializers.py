@@ -76,12 +76,13 @@ class SaleSerializer(serializers.ModelSerializer):
             'customer', 'customer_name',
             'customer_tin', 'customer_vrn', 'customer_phone', 'customer_address',
             'lp_number', 'pi_number', 'order_number', 'salesperson_name',
-            'total_amount', 'discount', 'total_weight', 'unweighed_items', 'created_at', 'items', 'items_response', 'payment_details',
+            'total_amount', 'discount', 'total_weight', 'unweighed_items', 'created_at',
+            'dispatched_at', 'items', 'items_response', 'payment_details',
             'amount_paid', 'balance', 'payment_status', 'money_accounts', 'accounts', 'approved_by', 'approved_by_name',
             'approved_at', 'dispatch_manager', 'dispatch_manager_name', 'store_keeper',
             'store_keeper_name', 'lorry_info', 'vehicle', 'vehicle_details'
         ]
-        read_only_fields = ('total_amount', 'invoice_number', 'amount_paid', 'balance', 'payment_status', 'status', 'approved_at')
+        read_only_fields = ('total_amount', 'invoice_number', 'amount_paid', 'balance', 'payment_status', 'status', 'approved_at', 'dispatched_at')
 
     def get_amount_paid(self, obj):
         return sum(t.amount for t in obj.transactions.all())
@@ -162,6 +163,21 @@ class SaleSerializer(serializers.ModelSerializer):
                     'salesperson_name': 'Enter the name of the sales person serving the customer.',
                 })
             attrs['salesperson_name'] = seller
+
+            # Back-dating the sale is admin-only — staff cannot slip a sale
+            # back into a closed month. A date on today, or absent, is fine.
+            created_at = attrs.get('created_at')
+            if created_at is not None:
+                from datetime import date as _date, datetime as _datetime
+                from apps.users.permissions import is_privileged
+                request = self.context.get('request')
+                actor = getattr(request, 'user', None) if request is not None else None
+                day = created_at.date() if isinstance(created_at, _datetime) else created_at
+                if isinstance(day, _date) and day != _date.today() and not is_privileged(actor):
+                    raise serializers.ValidationError({
+                        'created_at': ('Only an admin can back-date a sale. Leave the sale '
+                                       'date on today, or ask an admin to key it.'),
+                    })
 
         # PI No. is unique across sales — a repeat is a keying mistake and
         # must be rejected rather than filed twice against the same supplier
