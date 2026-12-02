@@ -22,6 +22,14 @@ class User(AbstractUser):
     # Staff tied to a branch can also be tied to one godown or shop in it.
     godown = models.ForeignKey('inventory.Godown', on_delete=models.SET_NULL, null=True, blank=True,
                                related_name='users')
+    # A per-user grant that lets a non-admin key an old date — on a POS sale, a
+    # dispatch, a purchase order, a purchase. Admins / superusers may always
+    # back-date (see users.permissions.may_backdate); this flag is for the
+    # named staff an admin wants to trust with the same.
+    can_backdate = models.BooleanField(
+        default=False,
+        help_text=("Let this user key an old date on sales, deliveries and "
+                   "purchase orders. Admins and superusers may always back-date."))
 
     @property
     def is_manager(self):

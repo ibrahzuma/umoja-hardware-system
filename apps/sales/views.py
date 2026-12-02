@@ -314,18 +314,20 @@ class SaleViewSet(viewsets.ModelViewSet):
         # 2. Update Sale Status
         sale.status = 'dispatched' if fully_delivered else 'partial'
         sale.store_keeper = store_keeper
-        # Dispatch date: today unless an admin says otherwise (e.g. keying in
-        # an old delivery after the fact). Staff cannot back-date.
+        # Dispatch date: today unless someone with back-date rights (admin, or
+        # a user an admin has ticked) says otherwise. Staff without the tick
+        # cannot slip a dispatch into an earlier day.
         from django.utils import timezone as _tz
         from datetime import date as _date, datetime as _datetime
-        from apps.users.permissions import is_privileged
+        from apps.users.permissions import may_backdate
         raw_date = request.data.get('dispatched_at')
         dispatched_at = _tz.now()
         if raw_date:
-            if not is_privileged(request.user):
+            if not may_backdate(request.user):
                 from rest_framework.response import Response
                 from rest_framework import status
-                return Response({'error': 'Only an admin can back-date a dispatch.'},
+                return Response({'error': ('You are not allowed to back-date a dispatch. '
+                                           'Ask an admin to tick your "may back-date" flag.')},
                                 status=status.HTTP_403_FORBIDDEN)
             try:
                 parsed = _datetime.fromisoformat(str(raw_date).replace('Z', '+00:00'))

@@ -22,7 +22,7 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ('id', 'username', 'first_name', 'last_name', 'full_name', 'email', 'role', 'groups', 'branch', 'godown', 'date_joined', 'password', 'role_name', 'role_names', 'branch_name', 'godown_name')
+        fields = ('id', 'username', 'first_name', 'last_name', 'full_name', 'email', 'role', 'groups', 'branch', 'godown', 'can_backdate', 'date_joined', 'password', 'role_name', 'role_names', 'branch_name', 'godown_name')
         read_only_fields = ('role', 'date_joined', 'role_name', 'role_names', 'branch_name', 'godown_name')
 
     def validate(self, attrs):

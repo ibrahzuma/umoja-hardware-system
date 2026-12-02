@@ -51,6 +51,21 @@
                         </div>
                     </div>
 
+                    <!-- Per-user back-date grant. Off by default; tick for the
+                         staff you trust to key an old date on a sale, dispatch
+                         or purchase order. Admins / superusers always may, tick
+                         or no tick. -->
+                    <div class="mb-3 form-check">
+                        <input type="checkbox" class="form-check-input" id="canBackdate">
+                        <label class="form-check-label" for="canBackdate">
+                            <strong>May back-date entries</strong>
+                        </label>
+                        <div class="form-text">
+                            Lets this user key an old date on POS sales, deliveries and purchase
+                            orders. Without the tick they must leave the date on today.
+                        </div>
+                    </div>
+
                     <div class="d-grid">
                         <button type="submit" class="btn btn-warning btn-lg fw-bold text-white">Update User</button>
                     </div>
@@ -112,6 +127,7 @@
 
             document.getElementById('username').value = user.username;
             document.getElementById('email').value = user.email;
+            document.getElementById('canBackdate').checked = !!user.can_backdate;
 
         } catch (e) { console.error(e); }
 
@@ -122,6 +138,7 @@
                 email: document.getElementById('email').value,
                 branch: document.getElementById('branchSelect').value || null,
                 godown: document.getElementById('godownSelect').value || null,
+                can_backdate: document.getElementById('canBackdate').checked,
                 groups: Array.from(document.querySelectorAll('.role-check:checked')).map(c => c.value)
             };
 

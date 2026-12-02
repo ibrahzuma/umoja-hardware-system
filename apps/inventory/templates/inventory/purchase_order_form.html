@@ -27,7 +27,7 @@
                     <select class="form-select" id="poGodown"><option value="">Branch's default godown</option></select>
                     <div class="form-text">Where the goods go into stock when the delivery is accepted.</div>
                 </div>
-                {% if user.is_superuser or user.is_admin_role %}
+                {% if user.is_superuser or user.is_admin_role or user.can_backdate %}
                 <div class="mb-3">
                     <label class="form-label">Order date</label>
                     <input type="date" class="form-control" id="poOrderDate">

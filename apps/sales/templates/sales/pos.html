@@ -235,8 +235,9 @@
                         <div class="form-text">Printed on the invoice.</div>
                     </div>
 
-                    {% if user.is_superuser or user.is_admin_role %}
-                    <!-- Admin-only: back-date the sale (e.g. keying in an invoice
+                    {% if user.is_superuser or user.is_admin_role or user.can_backdate %}
+                    <!-- Admin-only (plus any staff an admin ticked): back-date
+                         the sale (e.g. keying in an invoice
                          from last week after the fact). Staff cannot see this; the
                          sale lands on today's date for them. -->
                     <div class="mb-3">

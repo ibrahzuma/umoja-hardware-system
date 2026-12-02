@@ -164,19 +164,21 @@ class SaleSerializer(serializers.ModelSerializer):
                 })
             attrs['salesperson_name'] = seller
 
-            # Back-dating the sale is admin-only — staff cannot slip a sale
+            # Back-dating the sale is admin-only, plus any staff an admin has
+            # ticked for back-dating. Staff without the tick cannot slip a sale
             # back into a closed month. A date on today, or absent, is fine.
             created_at = attrs.get('created_at')
             if created_at is not None:
                 from datetime import date as _date, datetime as _datetime
-                from apps.users.permissions import is_privileged
+                from apps.users.permissions import may_backdate
                 request = self.context.get('request')
                 actor = getattr(request, 'user', None) if request is not None else None
                 day = created_at.date() if isinstance(created_at, _datetime) else created_at
-                if isinstance(day, _date) and day != _date.today() and not is_privileged(actor):
+                if isinstance(day, _date) and day != _date.today() and not may_backdate(actor):
                     raise serializers.ValidationError({
-                        'created_at': ('Only an admin can back-date a sale. Leave the sale '
-                                       'date on today, or ask an admin to key it.'),
+                        'created_at': ('You are not allowed to back-date a sale. Leave the '
+                                       'sale date on today, or ask an admin to tick your '
+                                       '"may back-date" flag.'),
                     })
 
         # PI No. is unique across sales — a repeat is a keying mistake and

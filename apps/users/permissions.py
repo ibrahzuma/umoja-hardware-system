@@ -43,6 +43,19 @@ def is_privileged(user):
     )
 
 
+def may_backdate(user):
+    """Who may key an old date on a sale, dispatch or purchase order.
+
+    Admins and superusers always may (`is_privileged`). Any other user whose
+    `can_backdate` flag an admin has ticked in User Management may too. Staff
+    without the flag cannot slip a sale back into a closed month. One helper,
+    used by the serializers, the views and the template `{% if %}`s — so the
+    rule can never drift between the API and the UI."""
+    if is_privileged(user):
+        return True
+    return bool(user and user.is_authenticated and getattr(user, 'can_backdate', False))
+
+
 class _RolePermission(permissions.BasePermission):
     """Base for role-scoped API access.
 

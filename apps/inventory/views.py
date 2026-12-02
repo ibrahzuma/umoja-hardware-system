@@ -27,14 +27,16 @@ from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from apps.core.models import SystemActivity
 from apps.core.notify import notify
 from . import movements
-from apps.users.permissions import IsStoreManager, IsStoreKeeper, IsStockController, IsAfisaUgavi, CanManageFleet, CanHandleGRN, CanManagePurchaseOrders, IsAdminOrSuperUser, is_privileged
+from apps.users.permissions import IsStoreManager, IsStoreKeeper, IsStockController, IsAfisaUgavi, CanManageFleet, CanHandleGRN, CanManagePurchaseOrders, IsAdminOrSuperUser, may_backdate
 
 
 def _guard_backdate(user, submitted, *, field='date'):
-    """Only admins may key a date other than today — the staff keep today's date.
+    """Only admins — and users an admin has ticked for back-dating — may key a
+    date other than today. The staff keep today's date.
 
     Nothing changes for an entry left on today's date (the model default); a
-    non-admin trying to back-date gets 403 with a clear message.
+    user without back-date rights trying to key an older date gets 403 with a
+    clear message.
     """
     from datetime import date, datetime
     if submitted is None:
@@ -51,10 +53,11 @@ def _guard_backdate(user, submitted, *, field='date'):
                 return
     if submitted == date.today():
         return
-    if not is_privileged(user):
+    if not may_backdate(user):
         from rest_framework.exceptions import PermissionDenied
         raise PermissionDenied(
-            f'Only an admin can back-date this entry. Leave the {field} on today, or ask an admin to key it.'
+            f'You are not allowed to back-date this entry. Leave the {field} on today, or '
+            f'ask an admin to tick your "may back-date" flag.'
         )
 
 class BranchViewSet(viewsets.ModelViewSet):

@@ -140,7 +140,7 @@
                         </select>
                     </div>
 
-                    {% if user.is_superuser or user.is_admin_role %}
+                    {% if user.is_superuser or user.is_admin_role or user.can_backdate %}
                     <!-- Admin back-date: leave on today for the normal case, or key
                          in the day the goods really left the shelf for an old delivery. -->
                     <div class="mb-3">
