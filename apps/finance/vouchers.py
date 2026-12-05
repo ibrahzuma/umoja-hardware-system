@@ -155,12 +155,7 @@ def _books_look_open():
                                             is_group=False).exists()):
         return False
     # A blank-kind ledger imported under a control account (see the sweep).
-    party_free = dict(is_group=False, is_customer_control=False, is_supplier_control=False,
-                      bank_account__isnull=True, customer__isnull=True, supplier__isnull=True)
-    if (LedgerAccount.objects.filter(kind='asset', parent__is_customer_control=True,
-                                     **party_free).exists()
-            or LedgerAccount.objects.filter(kind='liability', parent__is_supplier_control=True,
-                                            **party_free).exists()):
+    if unlinked_party_ledgers('customer').exists() or unlinked_party_ledgers('supplier').exists():
         return False
     # Linked pairs whose names drifted (the sweep forces the party to the
     # ledger's name, the chart being authoritative).
@@ -280,18 +275,13 @@ def sync_chart_of_accounts():
                                      parent=payable)
         created += 1
 
-    # A ledger hung under a control account with its Kind left blank (the
-    # bulk import infers 'asset'/'liability' from the Type) is a party
-    # sub-ledger all the same: a control account holds nothing else. Give it
-    # the party kind so the sweep below grows its customer/supplier.
-    for flag, party_kind, default_kind in (('is_customer_control', 'customer', 'asset'),
-                                           ('is_supplier_control', 'supplier', 'liability')):
-        LedgerAccount.objects.filter(
-            kind=default_kind, is_group=False, is_customer_control=False,
-            is_supplier_control=False, bank_account__isnull=True,
-            customer__isnull=True, supplier__isnull=True,
-            **{f'parent__{flag}': True},
-        ).update(kind=party_kind)
+    # A ledger hung under a control account (directly or inside a group under
+    # it) with its Kind left blank — the bulk import infers 'asset'/'liability'
+    # from the Type — is a party sub-ledger all the same: that branch of the
+    # chart holds nothing else. Give it the party kind so the sweep below grows
+    # its customer/supplier.
+    for party_kind in ('customer', 'supplier'):
+        unlinked_party_ledgers(party_kind).update(kind=party_kind)
 
     # A party ledger keyed straight into the chart (no sales.Customer /
     # inventory.Supplier / finance.BankAccount behind it) gets its party, so
@@ -373,6 +363,21 @@ def _adopt_ledger(ledger, field, party):
     without firing another save-signal."""
     LedgerAccount.objects.filter(**{field: party}).exclude(pk=ledger.pk).delete()
     LedgerAccount.objects.filter(pk=ledger.pk).update(**{field: party})
+
+
+def unlinked_party_ledgers(party_kind):
+    """Ledgers anywhere under the customer (or supplier) control accounts that
+    are plainly party sub-ledgers but were saved with the Type's default kind
+    ('asset' / 'liability') and so have no party behind them."""
+    flag, default_kind = (('is_customer_control', 'asset') if party_kind == 'customer'
+                          else ('is_supplier_control', 'liability'))
+    ids = set()
+    for control in LedgerAccount.objects.filter(**{flag: True}):
+        ids.update(control.descendant_ids(include_self=False))
+    return LedgerAccount.objects.filter(
+        pk__in=ids, kind=default_kind, is_group=False, is_customer_control=False,
+        is_supplier_control=False, bank_account__isnull=True,
+        customer__isnull=True, supplier__isnull=True)
 
 
 def party_kind_under(parent):

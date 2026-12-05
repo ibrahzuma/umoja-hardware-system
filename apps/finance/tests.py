@@ -1400,6 +1400,24 @@ class ChartOfAccountsImportTest(LedgerTestCase):
         self.assertEqual(ledger.kind, 'customer')
         self.assertEqual(ledger.customer, Customer.objects.get(name='OLD IMPORT LTD'))
 
+    def test_customers_inside_a_group_under_the_control_show_on_the_customer_list(self):
+        from apps.finance.vouchers import control_account
+        ar = control_account('customer')
+        group = LedgerAccount.objects.create(code='C-GRP', name='DAR DEBTORS', kind='asset',
+                                             account_type=LedgerAccount.ASSET,
+                                             is_group=True, parent=ar)
+        LedgerAccount.objects.bulk_create([LedgerAccount(
+            code='C-960', name='NESTED TRADERS', kind='asset',
+            account_type=LedgerAccount.ASSET, parent=group)])
+        boss = User.objects.create_superuser(username='boss', password='pw', email='')
+        self.client.force_login(boss)
+        res = self.client.get('/api/customers/')
+        self.assertEqual(res.status_code, 200)
+        rows = res.json()
+        rows = rows['results'] if isinstance(rows, dict) else rows
+        self.assertIn('NESTED TRADERS', [r['name'] for r in rows])
+        self.assertEqual(LedgerAccount.objects.get(code='C-960').kind, 'customer')
+
     def test_the_template_downloads(self):
         self.client.force_login(self.accountant)
         res = self.client.get('/finance/accounting/ledgers/import/template/')

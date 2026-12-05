@@ -955,6 +955,18 @@ class CustomerViewSet(viewsets.ModelViewSet):
     serializer_class = CustomerSerializer
     permission_classes = [permissions.DjangoModelPermissions]
 
+    def list(self, request, *args, **kwargs):
+        # A customer keyed into the chart of accounts (by hand or bulk import)
+        # must be on this list too: let the books grow the sales.Customer for
+        # any customer ledger that has none yet. Cheap when nothing is missing.
+        try:
+            from apps.finance.vouchers import open_the_books
+            open_the_books()
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception('Could not sync customers from the chart')
+        return super().list(request, *args, **kwargs)
+
     @action(detail=True, methods=['GET'], permission_classes=[permissions.IsAuthenticated])
     def account(self, request, pk=None):
         """Running account for this customer: credit they have with us (from
