@@ -201,10 +201,9 @@
 
                     <div class="mb-3">
                         <label class="form-label">Customer</label>
-                        <!-- Pick a registered customer, add one with + New, or type a
-                             walk-in's name below. A typed name is a reference on the
-                             sale only — it is not saved as a customer or put on the
-                             chart of accounts. Register the customer (+ New) to bill them. -->
+                        <!-- Cash Sales: a walk-in only — type their name below if wanted
+                             (a reference on the sale, never saved as a customer).
+                             Credit Sales: pick a registered customer, or add one with + New. -->
                         <div class="input-group">
                             <select class="form-select" id="customerSelect">
                                 <option value="">Walk-in Customer</option>
@@ -217,7 +216,7 @@
                         <input type="text" class="form-control mt-2" id="walkinName"
                                autocomplete="off" placeholder="Walk-in customer name (optional)">
                         <div class="form-text" id="customerHint">
-                            Type the walk-in's name for the invoice (reference only), or leave it blank for an anonymous walk-in.
+                            Cash sales are for walk-in customers — type their name for the invoice (reference only) or leave it blank. Registered customers buy on Credit Sales.
                         </div>
                         <!-- Running account for the picked customer: credit from past
                              overpayments vs money they still owe. -->
@@ -378,7 +377,7 @@
         if (hint) {
             hint.textContent = credit
                 ? 'Credit sales are for registered customers only — pick one, or add one with + New.'
-                : "Type the walk-in's name for the invoice (reference only), or leave it blank for an anonymous walk-in.";
+                : "Cash sales are for walk-in customers — type their name for the invoice (reference only) or leave it blank. Registered customers buy on Credit Sales.";
             hint.classList.toggle('text-danger', credit && !sel.value);
         }
     }
@@ -819,12 +818,20 @@
         const sel = document.getElementById('customerSelect');
         if (!sel) return;
         const keep = sel.value;
-        // Walk-in is for cash sales only; a credit sale must pick a registered
-        // customer, so on credit the blank choice asks for one instead.
+        // Cash sales are for walk-ins; credit sales are for registered
+        // customers. So a cash sale offers Walk-in only, and a credit sale
+        // offers the register with no walk-in in it.
         const credit = selectedMethod() === 'credit';
-        sel.innerHTML = credit
-            ? '<option value="" disabled>— Select a customer —</option>'
-            : '<option value="">Walk-in Customer</option>';
+        const addBtn = document.getElementById('addCustomerBtn');
+        if (addBtn) addBtn.classList.toggle('d-none', !credit);
+        if (!credit) {
+            sel.innerHTML = '<option value="">Walk-in Customer</option>';
+            sel.value = '';
+            sel.disabled = true;
+            return;
+        }
+        sel.disabled = false;
+        sel.innerHTML = '<option value="" disabled>— Select a customer —</option>';
         customers
             .slice()
             .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
