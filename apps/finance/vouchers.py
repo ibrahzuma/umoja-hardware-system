@@ -154,6 +154,14 @@ def _books_look_open():
             or LedgerAccount.objects.filter(kind='bank', bank_account__isnull=True,
                                             is_group=False).exists()):
         return False
+    # A blank-kind ledger imported under a control account (see the sweep).
+    party_free = dict(is_group=False, is_customer_control=False, is_supplier_control=False,
+                      bank_account__isnull=True, customer__isnull=True, supplier__isnull=True)
+    if (LedgerAccount.objects.filter(kind='asset', parent__is_customer_control=True,
+                                     **party_free).exists()
+            or LedgerAccount.objects.filter(kind='liability', parent__is_supplier_control=True,
+                                            **party_free).exists()):
+        return False
     # Linked pairs whose names drifted (the sweep forces the party to the
     # ledger's name, the chart being authoritative).
     if (BankAccount.objects.filter(ledger__isnull=False)
