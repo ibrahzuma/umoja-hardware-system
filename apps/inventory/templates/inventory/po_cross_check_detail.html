@@ -138,9 +138,20 @@
 {% if pending_items %}
 <div class="card shadow-sm mb-4">
     <div class="card-body">
-        <label class="form-label small text-muted">Note on this delivery (optional)</label>
-        <textarea class="form-control" id="storeNote" rows="2"
-                  placeholder="Anything worth recording about the delivery as a whole…"></textarea>
+        <div class="row g-3">
+            <div class="col-md-3">
+                <label class="form-label small text-muted" for="deliveredOn">Delivery date</label>
+                <input type="date" class="form-control" id="deliveredOn"
+                       value="{% now 'Y-m-d' %}" max="{% now 'Y-m-d' %}"
+                       {% if po.order_date %}min="{{ po.order_date|date:'Y-m-d' }}"{% endif %}>
+                <div class="form-text">The day the goods arrived — not today, if this is an older delivery.</div>
+            </div>
+            <div class="col-md-9">
+                <label class="form-label small text-muted">Note on this delivery (optional)</label>
+                <textarea class="form-control" id="storeNote" rows="2"
+                          placeholder="Anything worth recording about the delivery as a whole…"></textarea>
+            </div>
+        </div>
         <div class="d-flex justify-content-end mt-3">
             <button class="btn btn-primary" id="submitBtn" disabled onclick="submitCheck()">
                 <i class="bi bi-clipboard-check"></i> Submit cross-check
@@ -161,7 +172,8 @@
                     {% else %}border-warning{% endif %}">
             <div class="d-flex justify-content-between">
                 <span class="fw-semibold">Round {{ check.round_number }}</span>
-                <span class="text-muted small">{{ check.checked_at|date:"d M Y H:i" }} ·
+                <span class="text-muted small">Delivered {{ check.delivered_on|date:"d M Y" }}
+                    {% if check.delivered_before_check %}(checked {{ check.checked_at|date:"d M Y H:i" }}){% endif %} ·
                     {{ check.checked_by.username|default:"—" }}</span>
             </div>
             <div class="small text-muted mb-1">{{ check.get_decision_display }}</div>
@@ -283,7 +295,11 @@
             const res = await fetch(`/api/purchase-orders/${PO_ID}/cross_check/`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
-                body: JSON.stringify({ items, store_note: document.getElementById('storeNote').value })
+                body: JSON.stringify({
+                    items,
+                    store_note: document.getElementById('storeNote').value,
+                    delivered_on: document.getElementById('deliveredOn').value
+                })
             });
             const data = await res.json();
             if (res.ok) {

@@ -361,6 +361,11 @@ class DeliveryCheck(models.Model):
     checked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
                                    blank=True, related_name='delivery_checks')
     checked_at = models.DateTimeField(auto_now_add=True)
+    # The day the goods actually arrived, picked by the Store Manager. It is
+    # `checked_at`'s date unless they key another — a back-dated order is
+    # checked today for goods that came in weeks ago. Stock reports date the
+    # delivery by this, never by the moment Submit was pressed.
+    delivered_on = models.DateField(default=timezone.localdate)
     store_note = models.TextField(blank=True, help_text="Store Manager's note on this delivery")
     has_discrepancy = models.BooleanField(default=False)
 
@@ -388,6 +393,13 @@ class DeliveryCheck(models.Model):
 
     def __str__(self):
         return f"PO-{self.purchase_order_id:05d} round {self.round_number}"
+
+    @property
+    def delivered_before_check(self):
+        """True when the goods arrived on an earlier day than the check was keyed."""
+        if not self.checked_at or not self.delivered_on:
+            return False
+        return timezone.localtime(self.checked_at).date() != self.delivered_on
 
 
 class DeliveryCheckItem(models.Model):

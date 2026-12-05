@@ -782,3 +782,58 @@ class GodownTest(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(self.client.post('/api/godowns/', {'branch': self.mwanza.id, 'name': 'X'},
                                           content_type='application/json').status_code, 403)
+
+
+class BackdatedDeliveryTest(DeliveryFlowTestCase):
+    """A back-dated order is checked today for goods that arrived weeks ago:
+    the Store Manager keys the delivery date, and that is the date it carries."""
+
+    def setUp(self):
+        super().setUp()
+        from datetime import timedelta
+        from django.utils import timezone
+        self.today = timezone.localdate()
+        self.order_day = self.today - timedelta(days=30)
+        self.delivery_day = self.today - timedelta(days=20)
+        PurchaseOrder.objects.filter(pk=self.po.pk).update(order_date=self.order_day)
+        self.confirm()
+
+    def check_on(self, day):
+        self.client.force_login(self.store_manager)
+        return self.client.post(
+            f'/api/purchase-orders/{self.po.id}/cross_check/',
+            {'delivered_on': day, 'items': [
+                {'item': self.cement_item.id, 'delivered_quantity': 100},
+                {'item': self.iron_item.id, 'delivered_quantity': 50},
+            ]},
+            content_type='application/json',
+        )
+
+    def test_the_store_manager_keys_the_delivery_date(self):
+        res = self.check_on(self.delivery_day.isoformat())
+        self.assertEqual(res.status_code, 200, res.content)
+        check = DeliveryCheck.objects.get(purchase_order=self.po)
+        self.assertEqual(check.delivered_on, self.delivery_day)
+        self.assertTrue(check.delivered_before_check)
+
+    def test_the_stock_report_dates_the_delivery_by_it(self):
+        from apps.inventory.movements import _po_lines, _delivery_moment
+        self.check_on(self.delivery_day.isoformat())
+        lines = list(_po_lines(date_from=self.delivery_day, date_to=self.delivery_day))
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(_delivery_moment(lines[0].delivery_check).date(), self.delivery_day)
+        self.assertFalse(list(_po_lines(date_from=self.today, date_to=self.today)))
+
+    def test_blank_means_today(self):
+        self.assertEqual(self.check_on('').status_code, 200)
+        self.assertEqual(DeliveryCheck.objects.get(purchase_order=self.po).delivered_on, self.today)
+
+    def test_not_before_the_order_nor_in_the_future(self):
+        from datetime import timedelta
+        too_early = self.check_on((self.order_day - timedelta(days=1)).isoformat())
+        self.assertEqual(too_early.status_code, 400)
+        self.assertIn('before the order date', too_early.json()['detail'])
+        future = self.check_on((self.today + timedelta(days=1)).isoformat())
+        self.assertEqual(future.status_code, 400)
+        self.assertFalse(DeliveryCheck.objects.filter(purchase_order=self.po).exists())
+        self.assertEqual(self.stock_of(self.cement), 0)

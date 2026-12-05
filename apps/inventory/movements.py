@@ -82,6 +82,20 @@ def _date_window(qs, path, date_from, date_to):
     return qs
 
 
+def _delivery_moment(check):
+    """The delivery as a moment for the ledger: the day the goods arrived,
+    at the time of day the check was keyed (so rows on one day keep order)."""
+    from datetime import datetime as _dt
+    from django.utils import timezone
+    checked = timezone.localtime(check.checked_at) if check.checked_at else None
+    if checked is None:
+        return timezone.make_aware(_dt.combine(check.delivered_on, _dt.min.time()))
+    if not check.delivered_on or checked.date() == check.delivered_on:
+        return checked
+    return checked.replace(year=check.delivered_on.year, month=check.delivered_on.month,
+                           day=check.delivered_on.day)
+
+
 def _po_lines(product_ids=None, branch_id=None, date_from=None, date_to=None):
     qs = DeliveryCheckItem.objects.filter(
         delivery_check__decision__in=RECEIVED_DECISIONS,
@@ -95,7 +109,12 @@ def _po_lines(product_ids=None, branch_id=None, date_from=None, date_to=None):
         qs = qs.filter(item__product_id__in=product_ids)
     if branch_id:
         qs = qs.filter(delivery_check__purchase_order__branch_id=branch_id)
-    return _date_window(qs, 'delivery_check__checked_at', date_from, date_to)
+    # Dated by the day the goods arrived, not the day the check was keyed.
+    if date_from:
+        qs = qs.filter(delivery_check__delivered_on__gte=date_from)
+    if date_to:
+        qs = qs.filter(delivery_check__delivered_on__lte=date_to)
+    return qs
 
 
 def _purchases(product_ids=None, branch_id=None, date_from=None, date_to=None):
@@ -216,7 +235,7 @@ def collect_movements(product_ids, branch_id=None):
             if check.round_number > 1:
                 label = f'PO delivery (round {check.round_number})'
             rows.append(Movement(
-                date=check.checked_at,
+                date=_delivery_moment(check),
                 reference=reference_for('PO', po.id),
                 kind='po',
                 label=label,

@@ -309,6 +309,7 @@
 
         const history = (po.checks || []).map(c => `
             <li class="text-start">Round ${c.round_number} — ${c.decision_label || c.decision}
+                ${c.delivered_on ? `· delivered ${c.delivered_on}` : ''}
                 ${c.checked_by_name ? `<span class="text-muted">(${c.checked_by_name})</span>` : ''}</li>`).join('');
 
         Swal.fire({

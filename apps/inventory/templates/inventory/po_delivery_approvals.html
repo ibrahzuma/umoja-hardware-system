@@ -77,6 +77,7 @@
                 <div>
                     <span class="fw-bold">PO-${String(po.id).padStart(5, '0')}</span>
                     <span class="text-muted ms-2">${po.supplier_name || '—'} · ${po.branch_name || ''}</span>
+                    ${check.delivered_on ? `<span class="text-muted ms-2">· Delivered ${check.delivered_on}</span>` : ''}
                 </div>
                 <span class="badge bg-warning-subtle text-warning">
                     <i class="bi bi-hourglass-split"></i> Round ${check.round_number || 1} · awaiting your decision

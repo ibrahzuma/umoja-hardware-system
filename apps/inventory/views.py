@@ -581,6 +581,29 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
             notes_map[item_id] = (ln.get('note') or '').strip()[:255]
         note = (request.data.get('store_note') or '').strip()
 
+        # The day the goods arrived, as the Store Manager keys it — for a
+        # back-dated order that is not the day they press Submit. Anything from
+        # the order date to today; a blank box means today.
+        from datetime import date as _date
+        today = timezone.localdate()
+        raw_day = str(request.data.get('delivered_on') or '').strip()
+        if raw_day:
+            try:
+                delivered_on = _date.fromisoformat(raw_day[:10])
+            except ValueError:
+                return Response({'detail': f"Delivery date '{raw_day}' is not a date."},
+                                status=status.HTTP_400_BAD_REQUEST)
+        else:
+            delivered_on = today
+        if delivered_on > today:
+            return Response({'detail': 'The delivery date cannot be in the future.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if po.order_date and delivered_on < po.order_date:
+            return Response(
+                {'detail': f"The delivery date cannot be before the order date "
+                           f"({po.order_date:%d %b %Y})."},
+                status=status.HTTP_400_BAD_REQUEST)
+
         pending = po.outstanding_items()
         if not pending:
             return Response({'detail': 'Every item on this order has already been received.'},
@@ -601,6 +624,7 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
                 purchase_order=po,
                 round_number=po.next_round_number,
                 checked_by=request.user,
+                delivered_on=delivered_on,
                 store_note=note,
                 # Supplier paperwork that arrived with this round, carried over
                 # from Afisa's confirm. Each round keeps its own copy.
