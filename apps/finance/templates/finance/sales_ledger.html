@@ -2,6 +2,29 @@
 
 {% block title %}Sales Accounting{% endblock %}
 
+{% block extra_css %}
+<style>
+    /* The ledger is wide. Keep the action column pinned to the right edge so
+       Post / Query are always on screen, even when the table has to scroll
+       sideways on a narrower window. */
+    #salesLedgerTable th.col-actions,
+    #salesLedgerTable td.col-actions {
+        position: sticky;
+        right: 0;
+        z-index: 1;
+        background: var(--bs-body-bg, #fff);
+        box-shadow: -6px 0 6px -6px rgba(0, 0, 0, .25);
+        min-width: 170px;
+        max-width: 190px;
+        white-space: normal;
+    }
+    #salesLedgerTable thead th.col-actions { background: var(--bs-light, #f8f9fa); }
+    #salesLedgerTable tr.table-light td.col-actions { background: var(--bs-light, #f8f9fa); }
+    #salesLedgerTable td.col-actions .btn { display: block; width: 100%; white-space: normal; }
+    #salesLedgerTable td.col-money { white-space: nowrap; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
@@ -108,7 +131,7 @@
 <div class="card shadow-sm">
     <div class="card-body p-0">
         <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
+            <table class="table table-hover align-middle mb-0" id="salesLedgerTable">
                 <thead class="bg-light">
                     <tr>
                         <th class="ps-4">Date</th>
@@ -122,7 +145,7 @@
                         <th class="text-end">Balance</th>
                         <th>Money</th>
                         <th>Status</th>
-                        <th class="text-end pe-4"></th>
+                        <th class="text-end pe-3 col-actions"></th>
                     </tr>
                 </thead>
                 <tbody id="tableBody">
@@ -337,7 +360,7 @@
                     <span class="text-muted fw-normal ms-2">${g.rows.length}
                         sale${g.rows.length === 1 ? '' : 's'}</span>
                 </td>
-                <td class="text-end fw-bold">${money(monthTotal)}</td>
+                <td class="text-end fw-bold col-money">${money(monthTotal)}</td>
                 <td colspan="5"></td>
             `;
             tbody.appendChild(head);
@@ -353,7 +376,7 @@
                         <td class="fw-medium">${escapeHtml(t.name || 'Unknown')}</td>
                         <td><small class="text-muted">${t.count}
                             sale${t.count === 1 ? '' : 's'}</small></td>
-                        <td class="text-end fw-bold">${money(t.amount)}</td>
+                        <td class="text-end fw-bold col-money">${money(t.amount)}</td>
                         <td colspan="5"></td>
                     `;
                     tbody.appendChild(tr);
@@ -377,9 +400,9 @@
             <td><span class="badge ${SETTLEMENT_BADGE[e.settlement] || 'bg-secondary'}">
                     ${escapeHtml(e.settlement_display || '')}</span>
                 ${e.methods ? '<div><small class="text-muted">' + escapeHtml(e.methods) + '</small></div>' : ''}</td>
-            <td class="text-end">${money(e.total_amount)}</td>
-            <td class="text-end text-success">${money(e.amount_paid)}</td>
-            <td class="text-end fw-bold ${Number(e.balance) > 0 ? 'text-danger' : 'text-muted'}">
+            <td class="text-end col-money">${money(e.total_amount)}</td>
+            <td class="text-end text-success col-money">${money(e.amount_paid)}</td>
+            <td class="text-end fw-bold col-money ${Number(e.balance) > 0 ? 'text-danger' : 'text-muted'}">
                 ${money(e.balance)}</td>
             <td>${moneyCell(e)}</td>
             <td><span class="badge ${STATUS_BADGE[e.status] || 'bg-secondary'}">
@@ -387,7 +410,7 @@
                 ${e.note ? '<div><small class="text-muted">' + escapeHtml(e.note) + '</small></div>' : ''}
                 ${e.voucher ? '<div><a href="/finance/vouchers/' + e.voucher.id + '/" class="small">'
                     + '<i class="bi bi-journal-check"></i> ' + escapeHtml(e.voucher.number) + '</a></div>' : ''}</td>
-            <td class="text-end pe-4 text-nowrap">
+            <td class="text-end pe-3 col-actions">
                 ${actionsFor(e)}
             </td>
         `;
