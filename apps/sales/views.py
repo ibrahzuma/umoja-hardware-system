@@ -1002,40 +1002,19 @@ class CustomerViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['POST'], url_path='import')
     def import_customers(self, request):
+        from rest_framework import status
         file = request.FILES.get('file')
         if not file:
             return Response({"error": "No file uploaded"}, status=status.HTTP_400_BAD_REQUEST)
 
-        decoded_file = file.read().decode('utf-8')
-        io_string = io.StringIO(decoded_file)
-        reader = csv.DictReader(io_string)
+        from .customer_import import import_customers
+        created, updated, errors = import_customers(file)
+        imported_count = created + updated
 
-        imported_count = 0
-        errors = []
-
-        for row in reader:
-            try:
-                # Basic validation or defaults
-                name = row.get('Name')
-                if not name:
-                    continue
-
-                Customer.objects.update_or_create(
-                    name=name,
-                    defaults={
-                        'phone': row.get('Phone', ''),
-                        'email': row.get('Email', ''),
-                        'address': row.get('Address', ''),
-                    }
-                )
-                imported_count += 1
-            except Exception as e:
-                errors.append(f"Error importing {row.get('Name')}: {str(e)}")
-
-        from rest_framework.response import Response
-        from rest_framework import status
         return Response({
-            "message": f"Successfully imported {imported_count} customers",
+            "message": (f"Imported {imported_count} customers "
+                        f"({created} new, {updated} updated)"),
+            "created": created, "updated": updated,
             "errors": errors
         }, status=status.HTTP_201_CREATED if not errors else status.HTTP_207_MULTI_STATUS)
 
@@ -1113,8 +1092,11 @@ def download_customer_template(request):
     response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = 'attachment; filename="customer_import_template.csv"'
 
+    from .customer_import import EXAMPLE, HEADERS
+    response.write('\ufeff')  # BOM, so Excel opens it as UTF-8
     writer = csv.writer(response)
-    writer.writerow(['Name', 'Phone', 'Email', 'Address'])
-    writer.writerow(['John Doe', '1234567890', 'john@example.com', '123 Main St, City'])
+    writer.writerow(HEADERS)
+    writer.writerow(EXAMPLE)
+    return response
 
 

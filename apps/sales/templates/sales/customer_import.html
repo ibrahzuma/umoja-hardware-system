@@ -9,8 +9,7 @@
             </div>
             <div class="card-body">
                 <div class="alert alert-info py-2">
-                    <i class="bi bi-info-circle me-1"></i> Upload a CSV file with columns: <strong>Name, Phone, Email,
-                        Address</strong>
+                    <i class="bi bi-info-circle me-1"></i> Upload a CSV file with columns: <strong>Name, Phone, Email, Address, TIN, VRN, Code, Opening Balance</strong> (only Name is required). Each customer also lands in the Chart of Accounts under Accounts Receivable: <strong>Code</strong> is its ledger code there (e.g. 1101) and <strong>Opening Balance</strong> what they owe us (negative = they hold credit with us). A customer already on file &mdash; matched by Code, else by Name ignoring case &mdash; is updated, never doubled up.
                     <div class="mt-2">
                         <a href="{% url 'sales:download_customer_template' %}"
                             class="btn btn-sm btn-outline-info bg-white text-info fw-bold">

@@ -699,3 +699,74 @@ class SaleListPrintSlipDataTest(TestCase):
         row = self.client.get(f'/api/sales/{sid}/').json()
         self.assertEqual(row['pi_number'], 'PI-78')
         self.assertEqual(row['money_accounts'], [])
+
+
+CRLF, BOM = chr(13) + chr(10), chr(0xFEFF)
+
+
+def _csv(*lines, bom=False):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    text = (BOM if bom else '') + CRLF.join(lines) + CRLF
+    return SimpleUploadedFile('customers.csv', text.encode('utf-8'))
+
+
+class CustomerTemplateAndImportTest(TestCase):
+    """Sales > Customers > Import: the template downloads, and an import lands
+    each customer in the ERP and in the chart of accounts, never twice."""
+
+    def setUp(self):
+        self.user = User.objects.create_superuser(username='boss', password='pw', email='')
+        self.client.force_login(self.user)
+
+    def upload(self, file):
+        return self.client.post('/api/customers/import/', {'file': file})
+
+    def test_the_template_downloads(self):
+        res = self.client.get('/sales/customers/template/')
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('text/csv', res['Content-Type'])
+        self.assertIn('Name,Phone,Email,Address,TIN,VRN,Code,Opening Balance',
+                      res.content.decode('utf-8-sig'))
+
+    def test_an_excel_saved_csv_with_a_bom_imports(self):
+        res = self.upload(_csv('Name,Phone,Email,Address,TIN,VRN',
+                               'AMANI TRADERS,0712000000,,Mwanza,111-222-333,', bom=True))
+        self.assertEqual(res.status_code, 201, res.content)
+        customer = Customer.objects.get(name='AMANI TRADERS')
+        self.assertEqual((customer.phone, customer.tin), ('0712000000', '111-222-333'))
+
+    def test_no_file_is_a_400_not_a_crash(self):
+        self.assertEqual(self.client.post('/api/customers/import/', {}).status_code, 400)
+
+    def test_an_import_lands_in_the_chart_of_accounts_without_duplicates(self):
+        from apps.finance.models import LedgerAccount
+        from apps.finance.vouchers import control_account
+        ar = control_account('customer')
+        # A customer already keyed into the chart (code 1101, upper case).
+        LedgerAccount.objects.create(code='1101', name='FASI KAMALA', kind='customer', parent=ar)
+        lines = ('name , phone, Code, Opening Balance',
+                 'Fasi Kamala,0755000000,,',              # matched by name, any case
+                 'NEW BUYER,0711000000,1190,"150,000"',
+                 'OWES NOTHING,,1191,-20000')
+        res = self.upload(_csv(*lines))
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual((res.json()['created'], res.json()['updated']), (2, 1))
+        self.assertEqual(Customer.objects.filter(name__iexact='fasi kamala').count(), 1)
+        self.assertEqual(LedgerAccount.objects.get(code='1101').customer.phone, '0755000000')
+        new = LedgerAccount.objects.get(code='1190')
+        self.assertEqual((new.customer.name, new.parent, new.kind), ('NEW BUYER', ar, 'customer'))
+        self.assertEqual((new.opening_balance, new.opening_side), (Decimal('150000'), 'debit'))
+        owes = LedgerAccount.objects.get(code='1191')
+        self.assertEqual((owes.opening_balance, owes.opening_side), (Decimal('20000'), 'credit'))
+
+        # Running the same file again changes nothing.
+        self.upload(_csv(*lines))
+        self.assertEqual(Customer.objects.count(), 3)
+
+    def test_a_code_belonging_to_another_ledger_is_refused(self):
+        from apps.finance.models import LedgerAccount
+        LedgerAccount.objects.create(code='5001', name='RENT', kind='expense')
+        res = self.upload(_csv('Name,Code', 'SOMEBODY,5001'))
+        self.assertEqual(res.status_code, 207)
+        self.assertIn('not a customer', res.json()['errors'][0])
+        self.assertFalse(Customer.objects.filter(name='SOMEBODY').exists())
