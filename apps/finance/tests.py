@@ -2268,3 +2268,28 @@ class GeneralLedgerShowsPiNumberTest(LedgerTestCase):
         page = self.client.get(reverse('finance:report_general_ledger'),
                                {'account': self.cash.id})
         self.assertContains(page, 'PI No. 212156')
+
+
+class MoneyVoucherSidesTest(LedgerTestCase):
+    """Payment: Dr never a cash/bank book, Cr only one. Receipt: the mirror."""
+
+    def test_the_dropdowns_and_the_check_agree(self):
+        from apps.finance.restrictions import account_allowed, allowed_accounts
+        for vtype, money_side, other_side in (('payment', 'credit', 'debit'),
+                                              ('receipt', 'debit', 'credit')):
+            money = set(allowed_accounts(vtype, money_side).values_list('kind', flat=True))
+            self.assertEqual(money - {'cash', 'bank'}, set(), vtype)
+            other = allowed_accounts(vtype, other_side)
+            self.assertFalse(other.filter(kind__in=('cash', 'bank')).exists(), vtype)
+            self.assertTrue(other.filter(pk=self.rent.pk).exists() or vtype == 'receipt', vtype)
+            self.assertFalse(account_allowed(vtype, other_side, self.cash))
+            self.assertFalse(account_allowed(vtype, money_side, self.rent))
+            self.assertTrue(account_allowed(vtype, money_side, self.bank_ledger))
+
+    def test_posting_cash_on_the_debit_of_a_payment_is_refused(self):
+        res = self.post('payment', [self.line('debit', self.bank_ledger, 100),
+                                    self.line('credit', self.cash, 100)])
+        self.assertEqual(res.status_code, 400)
+        ok = self.post('payment', [self.line('debit', self.rent, 100),
+                                   self.line('credit', self.cash, 100)])
+        self.assertEqual(ok.status_code, 201, ok.content)

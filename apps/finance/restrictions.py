@@ -4,8 +4,10 @@ This is the restriction table from the accounting specification, and it is
 enforced **on the server**; the dropdowns on the entry screen merely mirror
 it, so a hand-made POST is refused exactly as a mis-clicked form would be.
 
-    Receipt   Debit / Credit: all ledgers except supplier / payable accounts
-    Payment   Debit / Credit: all ledgers except customer / receivable accounts
+    Receipt   Debit: bank/cash only
+              Credit: all ledgers except bank/cash and supplier / payable accounts
+    Payment   Debit: all ledgers except bank/cash and customer / receivable accounts
+              Credit: bank/cash only
     Contra    Debit: bank/cash only          Credit: bank/cash only
     Journal   Debit: all ledgers             Credit: all ledgers
     Sales     Debit / Credit: all ledgers except supplier / payable accounts
@@ -14,11 +16,12 @@ it, so a hand-made POST is refused exactly as a mis-clicked form would be.
 Group (header) accounts and the two control accounts are never postable —
 post to the customer's or supplier's own sub-ledger instead.
 
-Note this is **looser** than the `Voucher.RULES` table the books started
-with, which required (for instance) a Receipt to debit a bank account or
-cash book. The specification deliberately allows a Receipt to be any
-money-in document, and the party on a Sales or Purchase voucher is read off
-the lines rather than dictated by them. `Voucher.RULES` is still what the
+Receipts and Payments are money vouchers: the money side (Receipt debit,
+Payment credit) is a cash book or bank only, and the other side never is —
+moving money between cash and bank is a Contra. (They were looser once,
+allowing any ledger on either side; the cashiers found cash and bank books
+offered on the wrong side.) The party on a Sales or Purchase voucher is read
+off the lines rather than dictated by them. `Voucher.RULES` is still what the
 form uses to *order and preselect* the dropdowns — the everyday shape of each
 voucher — while this table is what is actually allowed.
 """
@@ -32,10 +35,12 @@ NON_BANK_CASH = "all ledgers except Bank Accounts and Cash Books"
 ALL = "all ledgers"
 NON_SUPPLIER = "all ledgers except Supplier / payable accounts"
 NON_CUSTOMER = "all ledgers except Customer / receivable accounts"
+NON_MONEY_NON_SUPPLIER = "all ledgers except Bank Accounts, Cash Books and Supplier / payable accounts"
+NON_MONEY_NON_CUSTOMER = "all ledgers except Bank Accounts, Cash Books and Customer / receivable accounts"
 
 RESTRICTIONS = {
-    'receipt': {'debit': NON_SUPPLIER, 'credit': NON_SUPPLIER},
-    'payment': {'debit': NON_CUSTOMER, 'credit': NON_CUSTOMER},
+    'receipt': {'debit': BANK_CASH, 'credit': NON_MONEY_NON_SUPPLIER},
+    'payment': {'debit': NON_MONEY_NON_CUSTOMER, 'credit': BANK_CASH},
     'contra': {'debit': BANK_CASH, 'credit': BANK_CASH},
     'journal': {'debit': ALL, 'credit': ALL},
     'sales': {'debit': NON_SUPPLIER, 'credit': NON_SUPPLIER},
@@ -99,6 +104,10 @@ def allowed_accounts(voucher_type, side):
         return base.exclude(_supplier_q())
     if rule == NON_CUSTOMER:
         return base.exclude(_customer_q())
+    if rule == NON_MONEY_NON_SUPPLIER:
+        return base.exclude(_money_q()).exclude(_supplier_q())
+    if rule == NON_MONEY_NON_CUSTOMER:
+        return base.exclude(_money_q()).exclude(_customer_q())
     raise ValueError(rule)
 
 
@@ -134,6 +143,10 @@ def account_allowed(voucher_type, side, account):
         return not _is_supplier_like(account)
     if rule == NON_CUSTOMER:
         return not _is_customer_like(account)
+    if rule == NON_MONEY_NON_SUPPLIER:
+        return not account.is_money and not _is_supplier_like(account)
+    if rule == NON_MONEY_NON_CUSTOMER:
+        return not account.is_money and not _is_customer_like(account)
     return False
 
 
