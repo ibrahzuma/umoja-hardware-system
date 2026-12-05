@@ -1367,6 +1367,39 @@ class ChartOfAccountsImportTest(LedgerTestCase):
         self.rent.refresh_from_db()
         self.assertEqual(self.rent.account_type, LedgerAccount.EXPENSE)
 
+    def test_customers_and_suppliers_reach_the_erp_lists(self):
+        from apps.finance.vouchers import control_account
+        from apps.inventory.models import Supplier
+        from apps.sales.models import Customer
+        ar, ap = control_account('customer'), control_account('supplier')
+        self.upload([
+            ['C-901', 'JUMA HARDWARE', 'Asset', ar.code, 'Customer', '', '', '', ''],
+            # Kind left blank, as a bulk list of customers usually is:
+            # hanging under the control account is what makes it a party.
+            ['C-902', 'NEEMA BUILDERS', 'Asset', ar.code, '', '', '50000', 'Dr', ''],
+            ['S-901', 'MSHIKAMANO STEEL', 'Liability', ap.code, '', '', '', '', ''],
+        ])
+        for code, name in (('C-901', 'JUMA HARDWARE'), ('C-902', 'NEEMA BUILDERS')):
+            ledger = LedgerAccount.objects.get(code=code)
+            self.assertEqual(ledger.kind, 'customer')
+            self.assertEqual(ledger.customer, Customer.objects.get(name=name))
+        supplier_ledger = LedgerAccount.objects.get(code='S-901')
+        self.assertEqual(supplier_ledger.kind, 'supplier')
+        self.assertEqual(supplier_ledger.supplier, Supplier.objects.get(name='MSHIKAMANO STEEL'))
+
+    def test_sync_repairs_customers_imported_without_a_kind(self):
+        from apps.finance.vouchers import control_account, sync_chart_of_accounts
+        from apps.sales.models import Customer
+        ar = control_account('customer')
+        # What an earlier import left behind: 'asset' kind, no customer.
+        LedgerAccount.objects.bulk_create([LedgerAccount(
+            code='C-950', name='OLD IMPORT LTD', kind='asset',
+            account_type=LedgerAccount.ASSET, parent=ar)])
+        sync_chart_of_accounts()
+        ledger = LedgerAccount.objects.get(code='C-950')
+        self.assertEqual(ledger.kind, 'customer')
+        self.assertEqual(ledger.customer, Customer.objects.get(name='OLD IMPORT LTD'))
+
     def test_the_template_downloads(self):
         self.client.force_login(self.accountant)
         res = self.client.get('/finance/accounting/ledgers/import/template/')

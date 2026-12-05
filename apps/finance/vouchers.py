@@ -272,6 +272,19 @@ def sync_chart_of_accounts():
                                      parent=payable)
         created += 1
 
+    # A ledger hung under a control account with its Kind left blank (the
+    # bulk import infers 'asset'/'liability' from the Type) is a party
+    # sub-ledger all the same: a control account holds nothing else. Give it
+    # the party kind so the sweep below grows its customer/supplier.
+    for flag, party_kind, default_kind in (('is_customer_control', 'customer', 'asset'),
+                                           ('is_supplier_control', 'supplier', 'liability')):
+        LedgerAccount.objects.filter(
+            kind=default_kind, is_group=False, is_customer_control=False,
+            is_supplier_control=False, bank_account__isnull=True,
+            customer__isnull=True, supplier__isnull=True,
+            **{f'parent__{flag}': True},
+        ).update(kind=party_kind)
+
     # A party ledger keyed straight into the chart (no sales.Customer /
     # inventory.Supplier / finance.BankAccount behind it) gets its party, so
     # the till, the register and the Banks screen see it too — the mirror of
@@ -352,6 +365,21 @@ def _adopt_ledger(ledger, field, party):
     without firing another save-signal."""
     LedgerAccount.objects.filter(**{field: party}).exclude(pk=ledger.pk).delete()
     LedgerAccount.objects.filter(pk=ledger.pk).update(**{field: party})
+
+
+def party_kind_under(parent):
+    """'customer' or 'supplier' when `parent` is (or sits under) a customer or
+    supplier control account, else None — what a ledger hung there with no
+    Kind of its own must be."""
+    seen = set()
+    while parent is not None and parent.pk not in seen:
+        if parent.is_customer_control:
+            return 'customer'
+        if parent.is_supplier_control:
+            return 'supplier'
+        seen.add(parent.pk)
+        parent = parent.parent
+    return None
 
 
 def ensure_party_for(ledger):

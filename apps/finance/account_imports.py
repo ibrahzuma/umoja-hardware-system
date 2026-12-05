@@ -32,6 +32,7 @@ from django.db import transaction
 
 from .models import Currency, LedgerAccount
 from .money import ZERO, quantize
+from .vouchers import party_kind_under
 
 HEADERS = ['Code', 'Name', 'Type', 'Parent Code', 'Kind', 'Currency',
            'Opening Balance', 'Dr/Cr', 'Description']
@@ -69,6 +70,7 @@ KINDS = {
     'bank': ('bank', {}), 'bank account': ('bank', {}),
     'cash': ('cash', {}), 'cash book': ('cash', {}), 'cashbook': ('cash', {}),
     'customer': ('customer', {}), 'supplier': ('supplier', {}),
+    'debtor': ('customer', {}), 'creditor': ('supplier', {}),
     'income': ('income', {}), 'expense': ('expense', {}),
     'asset': ('asset', {}), 'liability': ('liability', {}),
     'tax': ('tax', {}), 'equity': ('equity', {}),
@@ -334,8 +336,6 @@ class AccountImportService:
             raise ValueError(f"Unknown Kind '{_text(data['kind'])}' — use "
                              + ', '.join(KIND_LABELS) + ".")
         kind, flags = KINDS[kind_key]
-        if kind is None:
-            kind = KIND_FOR_TYPE[account_type]
 
         currency = None
         currency_code = _text(data['currency']).upper()
@@ -351,6 +351,12 @@ class AccountImportService:
             if parent is None:
                 raise ValueError(f"Parent Code '{parent_code}' does not exist — list a group "
                                  f"above the ledgers under it.")
+
+        if kind is None:
+            # Kind left blank: a ledger under the customer / supplier control
+            # account is a customer / supplier (and so grows its sales.Customer
+            # or inventory.Supplier); anything else follows its Type.
+            kind = party_kind_under(parent) or KIND_FOR_TYPE[account_type]
 
         has_opening = data['opening'] is not None and _text(data['opening']) != ''
         opening = self._amount(data['opening']) if has_opening else ZERO
