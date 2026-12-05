@@ -14,8 +14,16 @@ allocations, the narration and the three signature lines.
   <style>
     body { font-size: 12px; }
     .voucher-box { border: 1px solid #333; padding: 1.25rem; }
-    .signature { margin-top: 3rem; }
-    .signature .line { border-top: 1px solid #333; padding-top: .25rem; }
+    .signature { margin-top: 2.5rem; }
+    .signature .sign-box { border: 1px solid #999; padding: .6rem .75rem; height: 100%; }
+    .signature .sign-title { font-weight: 700; text-transform: uppercase; font-size: 11px;
+                             letter-spacing: .04em; margin-bottom: .5rem; }
+    .signature .sign-row { display: flex; align-items: flex-end; margin-top: .9rem; }
+    .signature .sign-row span { white-space: nowrap; margin-right: .4rem; }
+    .signature .sign-row .fill { flex: 1; border-bottom: 1px solid #333; min-height: 1.1rem;
+                                 padding-left: .2rem; }
+    .signature .sign-row .fill.tall { min-height: 2.2rem; }
+    @media print { .signature { page-break-inside: avoid; } }
   </style>
 </head>
 <body class="print-page">
@@ -68,11 +76,39 @@ allocations, the narration and the three signature lines.
       <tbody>{% for a in allocations %}<tr><td>{{ a.reference }}</td><td>{{ a.invoice.invoice_date|date:"d/m/Y" }}</td><td class="num">{{ a.amount|money }}</td></tr>{% endfor %}</tbody></table>
     {% endif %}
     <p><strong>Narration:</strong> {{ voucher.description|default:"-" }}</p>
-    <div class="row signature">
-      <div class="col-4"><div class="line">Prepared by: {{ voucher.created_by.get_full_name|default:voucher.created_by.username }}<br><small>{{ voucher.created_at|date:"d/m/Y H:i" }}</small></div></div>
-      <div class="col-4"><div class="line">Posted by: {% if voucher.posted_by %}{{ voucher.posted_by.get_full_name|default:voucher.posted_by.username }}<br><small>{{ voucher.posted_at|date:"d/m/Y H:i" }}</small>{% else %}&nbsp;{% endif %}</div></div>
-      <div class="col-4"><div class="line">Approved by / Received by</div></div>
+    {% with money_voucher=voucher.voucher_type %}
+    <div class="row g-3 signature">
+      <div class="{% if money_voucher == 'payment' or money_voucher == 'receipt' %}col-4{% else %}col-6{% endif %}">
+        <div class="sign-box">
+          <div class="sign-title">Prepared by</div>
+          <div class="sign-row"><span>Name:</span><div class="fill">{{ voucher.created_by.get_full_name|default:voucher.created_by.username }}</div></div>
+          <div class="sign-row"><span>Signature:</span><div class="fill tall"></div></div>
+          <div class="sign-row"><span>Date:</span><div class="fill">{{ voucher.created_at|date:"d/m/Y" }}</div></div>
+        </div>
+      </div>
+      <div class="{% if money_voucher == 'payment' or money_voucher == 'receipt' %}col-4{% else %}col-6{% endif %}">
+        <div class="sign-box">
+          <div class="sign-title">Approved by</div>
+          <div class="sign-row"><span>Name:</span><div class="fill"></div></div>
+          <div class="sign-row"><span>Signature:</span><div class="fill tall"></div></div>
+          <div class="sign-row"><span>Date:</span><div class="fill"></div></div>
+        </div>
+      </div>
+      {% if money_voucher == 'payment' or money_voucher == 'receipt' %}
+      <div class="col-4">
+        <div class="sign-box">
+          <div class="sign-title">{% if money_voucher == 'payment' %}Received by (payee){% else %}Paid by (payer){% endif %}</div>
+          <div class="sign-row"><span>Name:</span><div class="fill"></div></div>
+          <div class="sign-row"><span>Signature:</span><div class="fill tall"></div></div>
+          <div class="sign-row"><span>Date:</span><div class="fill"></div></div>
+        </div>
+      </div>
+      {% endif %}
     </div>
+    {% endwith %}
+    {% if voucher.posted_by %}
+    <div class="small text-muted mt-2">Posted to the books by {{ voucher.posted_by.get_full_name|default:voucher.posted_by.username }} on {{ voucher.posted_at|date:"d/m/Y H:i" }}.</div>
+    {% endif %}
   </div>
 </div>
 </body>

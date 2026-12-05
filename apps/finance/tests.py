@@ -1662,6 +1662,17 @@ class VoucherScreenTest(LedgerTestCase):
         printed = self.client.get(reverse('finance:voucher_print', args=[voucher.pk]))
         self.assertEqual(printed.status_code, 200)
         self.assertIn(voucher.number.encode(), printed.content)
+        # Signed off on paper: prepared by (named), approved by (blank to sign).
+        self.assertContains(printed, 'Prepared by')
+        self.assertContains(printed, 'Approved by')
+        self.assertContains(printed, 'Signature:', count=2)
+        self.assertNotContains(printed, 'Received by')   # a journal moves no money
+
+        self.entry_post('payment', [(self.rent, 300, 0), (self.cash, 0, 300)])
+        payment = Voucher.objects.get(voucher_type='payment')
+        printed = self.client.get(reverse('finance:voucher_print', args=[payment.pk]))
+        self.assertContains(printed, 'Received by (payee)')
+        self.assertContains(printed, 'Signature:', count=3)
 
 
 class StatementsAndTheLedgerTest(LedgerTestCase):

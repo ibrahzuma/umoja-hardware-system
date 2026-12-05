@@ -181,6 +181,8 @@
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
     function detailUrl(id) { return DETAIL_URL.replace('/0/', '/' + id + '/'); }
+    const PRINT_URL = '{% url "finance:voucher_print" 0 %}';
+    function printUrl(id) { return PRINT_URL.replace('/0/', '/' + id + '/'); }
 
     function range() {
         const q = [];
@@ -258,6 +260,7 @@
                 '<td class="small">' + escapeHtml(v.created_by_name) + '</td>' +
                 '<td class="text-end pe-4">' +
                     '<a class="btn btn-sm btn-outline-primary" href="' + detailUrl(v.id) + '" title="View"><i class="bi bi-eye"></i></a> ' +
+                    '<a class="btn btn-sm btn-outline-secondary" href="' + printUrl(v.id) + '" target="_blank" rel="noopener" title="Print"><i class="bi bi-printer"></i></a> ' +
                     (v.status === 'posted'
                         ? '<button class="btn btn-sm btn-outline-danger" title="Cancel" onclick="cancelVoucher(' + v.id + ')"><i class="bi bi-x-circle"></i></button>'
                         : '') +

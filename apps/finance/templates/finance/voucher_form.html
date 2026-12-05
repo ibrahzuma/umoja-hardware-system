@@ -575,10 +575,18 @@
                       escapeHtml(data.date) + '. Its entries are in the General Ledger.</small>',
                 icon: 'success',
                 showDenyButton: true,
+                showCancelButton: true,
                 confirmButtonText: 'Another ' + data.voucher_type_display.toLowerCase(),
                 denyButtonText: 'View voucher',
                 denyButtonColor: '#0d6efd',
+                cancelButtonText: '<i class="bi bi-printer"></i> Print',
+                cancelButtonColor: '#6c757d',
             });
+            if (result.dismiss === Swal.DismissReason.cancel) {
+                window.open('{% url "finance:voucher_print" 0 %}'.replace('/0/', '/' + data.id + '/'), '_blank');
+                resetForm();
+                return;
+            }
             if (result.isDenied) {
                 window.location.href = '{% url "finance:voucher_detail" 0 %}'.replace('/0/', '/' + data.id + '/');
                 return;
