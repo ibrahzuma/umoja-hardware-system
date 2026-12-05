@@ -133,8 +133,11 @@ class TillChangesTest(TestCase):
         self.settings.save()
 
     def sell(self, lines, **payment):
+        # A sale left unpaid is on credit, which needs a registered customer
+        # (walk-in is cash only); a paid one stays a walk-in.
+        customer = None if payment else Customer.objects.get_or_create(name='Till Credit Co')[0].id
         body = {'branch': self.branch.id, 'customer_name': 'Walk-in Customer',
-                'salesperson_name': 'Till Rep',
+                'customer': customer, 'salesperson_name': 'Till Rep',
                 'items': [{'product': p.id, 'quantity': q, **({'price_at_sale': pr} if pr is not None else {})}
                           for p, q, pr in lines]}
         if payment:
@@ -251,8 +254,10 @@ class WalkinNameIsReferenceOnlyTest(TestCase):
         self.client.force_login(self.rep)
 
     def sell(self, **extra):
+        # Walk-in is for cash sales only, so these sales are paid in full.
         body = {'branch': self.branch.id, 'salesperson_name': 'Till Rep',
-                'items': [{'product': self.cement.id, 'quantity': 1}], **extra}
+                'items': [{'product': self.cement.id, 'quantity': 1}],
+                'payment_details': {'amount': '20000', 'method': 'cash'}, **extra}
         return self.client.post('/api/sales/', body, content_type='application/json')
 
     def test_a_typed_walkin_name_stays_a_reference(self):
@@ -307,8 +312,12 @@ class ConvertPaymentTest(TestCase):
         self.mgr = User.objects.create_user(username='boss', password='pw', role='admin', is_superuser=True)
         self.client.force_login(self.mgr)
 
-    def _make_sale(self, paid=False):
-        body = {'branch': self.branch.id, 'customer_name': 'Walk-in Customer',
+    def _make_sale(self, paid=False, walk_in=False):
+        # Moving between paid and credit needs somebody on the books; a walk-in
+        # (cash only) is made paid.
+        customer = None if walk_in else Customer.objects.get_or_create(name='Convert Co')[0]
+        body = {'branch': self.branch.id, 'customer': customer and customer.id,
+                'customer_name': customer.name if customer else 'Walk-in Customer',
                 'salesperson_name': 'Till Rep',
                 'items': [{'product': self.cement.id, 'quantity': 1}]}
         if paid:
@@ -324,6 +333,13 @@ class ConvertPaymentTest(TestCase):
                                {'mode': 'credit'}, content_type='application/json')
         self.assertEqual(res.status_code, 200, res.content)
         self.assertFalse(sale.transactions.exists())           # money reversed
+
+    def test_a_walk_in_sale_cannot_be_moved_to_credit(self):
+        sale = self._make_sale(paid=True, walk_in=True)
+        res = self.client.post(f'/api/sales/{sale.id}/set_payment/',
+                               {'mode': 'credit'}, content_type='application/json')
+        self.assertEqual(res.status_code, 400)
+        self.assertTrue(sale.transactions.exists())             # still paid
 
     def test_credit_sale_can_be_marked_paid(self):
         sale = self._make_sale(paid=False)
@@ -345,7 +361,7 @@ class ConvertPaymentTest(TestCase):
         self.assertEqual(sale.transactions.count(), before)
 
     def test_converting_to_credit_can_assign_a_customer(self):
-        sale = self._make_sale(paid=True)
+        sale = self._make_sale(paid=True, walk_in=True)
         self.assertIsNone(sale.customer)                       # a walk-in reference
         debtor = Customer.objects.create(name='Abdul Hardware')
         res = self.client.post(f'/api/sales/{sale.id}/set_payment/',
@@ -677,7 +693,8 @@ class SaleListPrintSlipDataTest(TestCase):
         self.client.force_login(self.user)
 
     def _make_sale(self, paid=False, pi=''):
-        body = {'branch': self.branch.id, 'customer_name': 'Walk-in Customer',
+        customer = None if paid else Customer.objects.get_or_create(name='Slip Co')[0].id
+        body = {'branch': self.branch.id, 'customer_name': 'Walk-in Customer', 'customer': customer,
                 'salesperson_name': 'Till Rep', 'pi_number': pi,
                 'items': [{'product': self.cement.id, 'quantity': 1}]}
         if paid:
@@ -770,3 +787,51 @@ class CustomerTemplateAndImportTest(TestCase):
         self.assertEqual(res.status_code, 207)
         self.assertIn('not a customer', res.json()['errors'][0])
         self.assertFalse(Customer.objects.filter(name='SOMEBODY').exists())
+
+
+class WalkInIsCashOnlyTest(TestCase):
+    """A walk-in customer is for cash sales only: anything left on credit must
+    name a registered customer, whichever client posts the sale."""
+
+    def setUp(self):
+        from apps.inventory.models import Stock
+        from apps.inventory.stock import add_stock
+        self.branch = Branch.objects.create(name='Main Branch')
+        category = Category.objects.create(name='Construction')
+        self.cement = Product.objects.create(name='Cement', category=category,
+                                             price=18000, cost=15000)
+        add_stock(self.cement, 100, branch=self.branch)
+        self.customer = Customer.objects.create(name='Kibo Traders')
+        self.admin = User.objects.create_superuser(username='pos_admin', password='pw', email='')
+        self.client.force_login(self.admin)
+        from apps.finance.vouchers import open_the_books
+        open_the_books()
+        from apps.finance.models import LedgerAccount
+        self.cash = LedgerAccount.objects.filter(kind='cash', is_active=True).first()
+
+    def sell(self, customer=None, method='cash', amount=36000):
+        payment = {'method': method, 'amount': amount}
+        if amount:
+            payment['account'] = self.cash.pk
+        return self.client.post('/api/sales/', {
+            'branch': self.branch.pk, 'customer': customer,
+            'customer_name': 'Walk-in Customer', 'salesperson_name': 'Asha',
+            'items': [{'product': self.cement.pk, 'quantity': 2, 'price_at_sale': 18000}],
+            'payment_details': payment,
+        }, content_type='application/json')
+
+    def test_a_walk_in_may_pay_cash(self):
+        self.assertEqual(self.sell().status_code, 201)
+
+    def test_a_walk_in_cannot_buy_on_credit(self):
+        res = self.sell(method='credit', amount=0)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('cash sales only', str(res.json()))
+
+    def test_a_walk_in_cannot_leave_part_unpaid(self):
+        self.assertEqual(self.sell(amount=10000).status_code, 400)
+        self.assertFalse(Sale.objects.exists())
+
+    def test_a_registered_customer_may_buy_on_credit(self):
+        self.assertEqual(self.sell(customer=self.customer.pk, method='credit', amount=0).status_code, 201)
+        self.assertEqual(self.sell(customer=self.customer.pk, amount=10000).status_code, 201)

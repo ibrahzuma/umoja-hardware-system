@@ -364,14 +364,23 @@
         showCustomerAccount();
     }
 
-    /** The walk-in name box only matters when no registered customer is picked. */
+    /** The walk-in name box only matters on a cash sale with no registered
+     *  customer picked — a credit sale always names a registered customer. */
     function toggleWalkinName() {
         const sel = document.getElementById('customerSelect');
         const box = document.getElementById('walkinName');
         if (!sel || !box) return;
-        const walkin = !sel.value;
+        const credit = selectedMethod() === 'credit';
+        const walkin = !sel.value && !credit;
         box.classList.toggle('d-none', !walkin);
         if (!walkin) box.value = '';
+        const hint = document.getElementById('customerHint');
+        if (hint) {
+            hint.textContent = credit
+                ? 'Credit sales are for registered customers only — pick one, or add one with + New.'
+                : "Type the walk-in's name for the invoice (reference only), or leave it blank for an anonymous walk-in.";
+            hint.classList.toggle('text-danger', credit && !sel.value);
+        }
     }
 
     /** Fetch this customer's running credit vs what they still owe, and show
@@ -428,6 +437,9 @@
     }
     function toggleDepositSection() {
         const sec = document.getElementById('creditDepositSection');
+        // Walk-in is for cash only: the customer list changes with the sale type.
+        renderCustomerOptions();
+        onCustomerChange();
         if (selectedMethod() === 'credit') {
             sec.classList.remove('d-none');
             updateCreditBalance();
@@ -807,7 +819,12 @@
         const sel = document.getElementById('customerSelect');
         if (!sel) return;
         const keep = sel.value;
-        sel.innerHTML = '<option value="">Walk-in Customer</option>';
+        // Walk-in is for cash sales only; a credit sale must pick a registered
+        // customer, so on credit the blank choice asks for one instead.
+        const credit = selectedMethod() === 'credit';
+        sel.innerHTML = credit
+            ? '<option value="" disabled>— Select a customer —</option>'
+            : '<option value="">Walk-in Customer</option>';
         customers
             .slice()
             .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
@@ -818,6 +835,7 @@
                 sel.appendChild(opt);
             });
         if (keep && customers.some(c => String(c.id) === String(keep))) sel.value = keep;
+        else sel.value = '';
     }
 
     /** Register a new customer from a small prompt, then select them. */
@@ -911,6 +929,10 @@
         }
 
         const customer = resolveCustomer();
+        if (method === 'credit' && !customer.id) {
+            Swal.fire('Customer', 'A credit sale must name a registered customer — walk-in customers are for cash sales only. Pick the customer, or add one with + New.', 'info');
+            return;
+        }
 
         const seller = (document.getElementById('salespersonName').value || '').trim();
         if (!seller) {

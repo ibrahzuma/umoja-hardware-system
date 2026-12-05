@@ -428,6 +428,12 @@ class SaleViewSet(viewsets.ModelViewSet):
         mode = (request.data.get('mode') or '').strip().lower()
 
         if mode == 'credit':
+            # Walk-in is for cash only: somebody must be on the books for it.
+            if sale.customer_id is None:
+                return Response(
+                    {"error": "A walk-in customer is for cash sales only. Pick the registered "
+                              "customer who owes it before moving the sale to credit."},
+                    status=http.HTTP_400_BAD_REQUEST)
             removed = sale.transactions.filter(transaction_type='income').count()
             sale.transactions.filter(transaction_type='income').delete()
             return Response({

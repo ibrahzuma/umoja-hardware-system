@@ -227,6 +227,9 @@ class SaleSerializer(serializers.ModelSerializer):
         godown = attrs.get('godown') or getattr(self.instance, 'godown', None)
         if godown is not None and branch is not None and godown.branch_id != getattr(branch, 'pk', branch):
             raise serializers.ValidationError({'godown': f'{godown.name} is not in that branch.'})
+        # Checked after the branch/godown rules so their messages come first.
+        if self.instance is None and not attrs.get('customer'):
+            self._walk_in_pays_cash(items, attrs.get('discount'), payment)
         if not items or branch is None:
             return attrs
 
@@ -239,6 +242,33 @@ class SaleSerializer(serializers.ModelSerializer):
         if problems:
             raise serializers.ValidationError({'items': problems})
         return attrs
+
+    @staticmethod
+    def _walk_in_pays_cash(items, discount, payment):
+        """A walk-in customer is for cash sales only: a sale on credit — or with
+        any part left unpaid — must name a registered customer, so somebody is
+        on the books for the balance."""
+        from decimal import Decimal, InvalidOperation
+        message = ('A walk-in customer is for cash sales only. Pick a registered customer '
+                   '(or add one with + New) to sell on credit.')
+        if not items:
+            return
+        if (payment.get('method') or '') == 'credit':
+            raise serializers.ValidationError({'customer': message})
+
+        def dec(value, default='0'):
+            try:
+                return Decimal(str(value if value not in (None, '') else default))
+            except (InvalidOperation, ValueError):
+                return Decimal(default)
+
+        prices = dict(Product.objects.filter(
+            pk__in=[i.get('product') for i in items]).values_list('pk', 'price'))
+        total = sum((dec(i.get('price_at_sale'), prices.get(i.get('product'), 0))
+                     * dec(i.get('quantity')) for i in items), Decimal('0'))
+        total -= min(max(dec(discount), Decimal('0')), total)
+        if dec(payment.get('amount')) < total:
+            raise serializers.ValidationError({'customer': message})
 
     def create(self, validated_data):
         from decimal import Decimal

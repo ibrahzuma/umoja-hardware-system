@@ -653,7 +653,10 @@ class GodownTest(TestCase):
 
     def sell(self, user, godown, qty):
         self.client.force_login(user)
-        body = {'branch': self.mwanza.id, 'customer_name': 'Walk-in',
+        # Unpaid, so on credit: it names a registered customer (walk-in is cash only).
+        from apps.sales.models import Customer
+        buyer = Customer.objects.get_or_create(name='Godown Buyer')[0]
+        body = {'branch': self.mwanza.id, 'customer': buyer.id, 'customer_name': buyer.name,
                 'salesperson_name': 'Till Rep',
                 'items': [{'product': self.cement.id, 'quantity': qty}]}
         if godown is not None:
