@@ -1418,6 +1418,33 @@ class ChartOfAccountsImportTest(LedgerTestCase):
         self.assertIn('NESTED TRADERS', [r['name'] for r in rows])
         self.assertEqual(LedgerAccount.objects.get(code='C-960').kind, 'customer')
 
+    def test_customers_uploaded_as_customer_control_become_customers(self):
+        """Every customer row of a real upload carried Kind 'Customer Control'."""
+        from apps.finance.vouchers import control_account, primary_control
+        from apps.sales.models import Customer
+        ar = control_account('customer')
+        self.upload([
+            ['1101', 'FASI KAMALA', 'Asset', ar.code, 'Customer Control', '', '', '', ''],
+            ['1102', 'ZAKAYO KALIUA', 'Asset', '', 'Customer Control', '', '', '', ''],
+            ['1100', 'TRADE DEBTORS', 'Asset', '', 'Customer Control', '', '', '', ''],
+        ])
+        # The upload itself already files 1101 (hung under AR) as a customer.
+        self.assertFalse(LedgerAccount.objects.get(code='1101').is_customer_control)
+        # The sweep (run by the customer list) repairs the rest.
+        self.client.force_login(User.objects.create_superuser(username='boss2', password='pw',
+                                                              email=''))
+        names = [r['name'] for r in (lambda d: d['results'] if isinstance(d, dict) else d)(
+            self.client.get('/api/customers/').json())]
+        for code, name in (('1101', 'FASI KAMALA'), ('1102', 'ZAKAYO KALIUA')):
+            ledger = LedgerAccount.objects.get(code=code)
+            self.assertFalse(ledger.is_customer_control)
+            self.assertEqual((ledger.kind, ledger.parent), ('customer', ar))
+            self.assertEqual(ledger.customer, Customer.objects.get(name=name))
+            self.assertIn(name, names)
+        # A ledger named like a control account is left as one, and AR stays primary.
+        self.assertTrue(LedgerAccount.objects.get(code='1100').is_customer_control)
+        self.assertEqual(primary_control('customer'), ar)
+
     def test_the_template_downloads(self):
         self.client.force_login(self.accountant)
         res = self.client.get('/finance/accounting/ledgers/import/template/')

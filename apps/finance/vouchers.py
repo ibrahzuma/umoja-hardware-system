@@ -30,7 +30,7 @@ The ledger mirrors the shop floor; it does not drive it.
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Sum, Q
+from django.db.models import Count, Sum, Q
 from rest_framework.exceptions import ValidationError
 
 from apps.inventory.models import PurchaseOrder, Supplier
@@ -154,6 +154,8 @@ def _books_look_open():
             or LedgerAccount.objects.filter(kind='bank', bank_account__isnull=True,
                                             is_group=False).exists()):
         return False
+    if stray_controls('customer').exists() or stray_controls('supplier').exists():
+        return False
     # A blank-kind ledger imported under a control account (see the sweep).
     if unlinked_party_ledgers('customer').exists() or unlinked_party_ledgers('supplier').exists():
         return False
@@ -169,21 +171,75 @@ def _books_look_open():
     return True
 
 
-def control_account(kind):
-    """The customer or supplier control account, created if it is missing.
-    A party sub-ledger has nowhere to hang without one."""
+def primary_control(kind):
+    """The customer (or supplier) control account party sub-ledgers hang
+    under, or None. Several ledgers may carry the flag — a chart upload can
+    mark ordinary customers 'Customer Control' — so pick deliberately rather
+    than by code order (where '1101 FASI KAMALA' would beat 'AR'): the one
+    with the system's own code, else the one holding the most ledgers."""
     for party_kind, name, flag, account_type, prefix in CONTROL_ACCOUNTS:
         if party_kind != kind:
             continue
-        existing = LedgerAccount.objects.filter(**{flag: True, 'is_active': True}).order_by('code').first()
-        if existing is not None:
-            return existing
+        qs = LedgerAccount.objects.filter(**{flag: True, 'is_active': True})
+        return (qs.filter(code__iexact=prefix).order_by('id').first()
+                or qs.annotate(n=Count('children')).order_by('-n', 'id').first())
+    raise ValueError(kind)
+
+
+def control_account(kind):
+    """The customer or supplier control account, created if it is missing.
+    A party sub-ledger has nowhere to hang without one."""
+    existing = primary_control(kind)
+    if existing is not None:
+        return existing
+    for party_kind, name, flag, account_type, prefix in CONTROL_ACCOUNTS:
+        if party_kind != kind:
+            continue
         return LedgerAccount.objects.create(
             code=prefix, name=name, kind=party_kind, account_type=account_type,
             category=('CURRENT_ASSET' if kind == 'customer' else 'CURRENT_LIABILITY'),
             notes=f"{name} control account — {kind} sub-ledgers hang under it.",
             **{flag: True})
     raise ValueError(kind)
+
+
+# Words that mark a ledger as a genuine control account, so a second one
+# uploaded on purpose (e.g. "1100 ACCOUNTS RECEIVABLE") is never demoted.
+CONTROL_WORDS = ('receivable', 'payable', 'debtor', 'creditor', 'control')
+
+
+def stray_controls(kind):
+    """Ledgers flagged as a customer (supplier) control account that are
+    really one customer (supplier): not the primary control, holding no
+    ledgers, and not named like a control account. This is what a chart
+    upload with 'Customer Control' in every customer's Kind column leaves."""
+    flag = 'is_customer_control' if kind == 'customer' else 'is_supplier_control'
+    primary = primary_control(kind)
+    if primary is None:
+        return LedgerAccount.objects.none()
+    qs = (LedgerAccount.objects.filter(**{flag: True})
+          .exclude(pk=primary.pk).filter(children__isnull=True))
+    for word in CONTROL_WORDS:
+        qs = qs.exclude(name__icontains=word)
+    return qs
+
+
+def demote_stray_controls():
+    """Turn every stray control (above) into the party sub-ledger it was meant
+    to be, under the primary control, and give it its customer/supplier.
+    Returns how many parties were created."""
+    created = 0
+    for kind, flag in (('customer', 'is_customer_control'), ('supplier', 'is_supplier_control')):
+        strays = list(stray_controls(kind).values_list('pk', flat=True))
+        if not strays:
+            continue
+        primary = primary_control(kind)
+        LedgerAccount.objects.filter(pk__in=strays).update(
+            **{flag: False}, kind=kind, is_group=False, parent=primary)
+        for ledger in LedgerAccount.objects.filter(pk__in=strays):
+            if ensure_party_for(ledger) is not None:
+                created += 1
+    return created
 
 
 def ensure_branch_cash_books():
@@ -250,6 +306,7 @@ def sync_chart_of_accounts():
 
     receivable = control_account('customer')
     payable = control_account('supplier')
+    created += demote_stray_controls()
 
     # Pair up unlinked rows on either side first: a LedgerAccount with
     # kind='bank' and no `bank_account`, keyed directly in the chart of

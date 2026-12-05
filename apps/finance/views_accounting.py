@@ -174,8 +174,9 @@ class AccountingDashboardView(AccountingMixin, TemplateView):
         posted = Voucher.objects.filter(status='posted')
         year_filter = Q(financial_year=financial_year) if financial_year else Q()
 
-        receivable = LedgerAccount.objects.filter(is_customer_control=True, is_active=True).first()
-        payable = LedgerAccount.objects.filter(is_supplier_control=True, is_active=True).first()
+        from .vouchers import primary_control
+        receivable = primary_control('customer')
+        payable = primary_control('supplier')
 
         balances = bank_cash_balances()
         customer_invoices = Invoice.objects.outstanding().filter(customer__isnull=False)

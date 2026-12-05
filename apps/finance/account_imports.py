@@ -357,6 +357,11 @@ class AccountImportService:
             # account is a customer / supplier (and so grows its sales.Customer
             # or inventory.Supplier); anything else follows its Type.
             kind = party_kind_under(parent) or KIND_FOR_TYPE[account_type]
+        elif ((flags.get('is_customer_control') or flags.get('is_supplier_control'))
+              and party_kind_under(parent) == kind):
+            # 'Customer Control' on a row hung under the control account is a
+            # customer: a control account does not sit inside another one.
+            flags = {}
 
         has_opening = data['opening'] is not None and _text(data['opening']) != ''
         opening = self._amount(data['opening']) if has_opening else ZERO
