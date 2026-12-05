@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 # Delivery rounds whose quantities reached stock. A short round only counts once
 # an Admin has confirmed it; everything else is still in flight.
-RECEIVED_DECISIONS = ('complete', 'approved')
+RECEIVED_DECISIONS = ('complete', 'part_declared', 'approved')
 
 
 @dataclass

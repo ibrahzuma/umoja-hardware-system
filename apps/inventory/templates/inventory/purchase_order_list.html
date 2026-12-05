@@ -1,6 +1,8 @@
 {% extends 'base.html' %}
+{% load po_tags %}
 
 {% block content %}
+{% awaiting_arrival %}
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="text-primary fw-bold">Purchase Orders</h2>
     <a href="{% url 'inventory:purchase_order_create' %}" class="btn btn-primary">
@@ -94,7 +96,7 @@
                 const owed = (po.items || []).filter(it => (it.outstanding || 0) > 0)
                                              .map(it => `${it.product_name} (${it.outstanding})`).join(', ');
                 actions += `<button class="btn btn-sm btn-success ms-1" onclick="confirmOrder(${po.id}, true)" title="Balance delivered — send to the Store Manager to check"><i class="bi bi-send-check"></i> Confirm Balance</button>
-                            <div class="small text-muted mt-1">Still owed: ${owed || '—'}</div>`;
+                            <div class="small text-warning-emphasis mt-1"><i class="bi bi-truck"></i> Still waiting for arrival: ${owed || '—'}</div>`;
             } else if (po.status === 'received') {
                 actions += `<span class="badge bg-success-subtle text-success ms-1"><i class="bi bi-check2-circle"></i> Received</span>`;
             }
@@ -126,6 +128,14 @@
         } catch (e) { Swal.fire('Error', 'Network error.', 'error'); }
     }
 
+    // Show the reason box only on a line where less than is owed has arrived.
+    function cfmToggleReason(inp) {
+        const short = Number(inp.value) < Number(inp.dataset.owed);
+        const row = inp.closest('tr');
+        row.querySelector('.cfm-note').classList.toggle('d-none', !short);
+        row.querySelector('.cfm-full').classList.toggle('d-none', short);
+    }
+
     async function confirmOrder(id, isBalance = false) {
         // Load the order so Afisa can key the received quantity per line, with
         // the invoice/EFD/DN that paperwork arrived with. A short delivery is
@@ -150,7 +160,13 @@
                 <td style="text-align:left;">${esc(it.product_name || it.product)}</td>
                 <td class="text-muted">${owed} ${unit}</td>
                 <td><input type="number" class="form-control form-control-sm cfm-qty"
-                           data-item="${it.id}" min="0" max="${owed}" step="1" value="${owed}" style="width:100px;"></td>
+                           data-item="${it.id}" data-owed="${owed}" min="0" max="${owed}" step="1" value="${owed}"
+                           style="width:100px;" oninput="cfmToggleReason(this)"></td>
+                <td style="min-width:220px;">
+                    <input type="text" class="form-control form-control-sm cfm-note d-none" data-item="${it.id}"
+                           maxlength="255" placeholder="Why is it short? (required)">
+                    <span class="text-success small cfm-full"><i class="bi bi-check2"></i> All arrived</span>
+                </td>
                 </tr>`;
         }).join('');
 
@@ -161,12 +177,13 @@
 
         const result = await Swal.fire({
             title: headline,
-            width: 740,
+            width: 900,
             html: `
                 <div class="text-start small mb-3 text-muted">
-                    Enter the quantity actually received against each line. Anything short stays
-                    pending; a later delivery clears the balance. The paperwork below goes with the
-                    order so everyone can trace back what arrived on which invoice.
+                    Enter the quantity that has arrived on each line. For anything short, say why:
+                    once the Store Manager counts the same, what arrived goes into stock and the rest
+                    stays on the order as <strong>still waiting for arrival</strong> until you confirm
+                    the balance. The paperwork below goes with the order.
                 </div>
 
                 <div class="row g-2 mb-3 text-start">
@@ -193,7 +210,8 @@
                         <tr>
                             <th style="text-align:left;">Item</th>
                             <th>Ordered / Owed</th>
-                            <th>Received now</th>
+                            <th>Arrived now</th>
+                            <th style="text-align:left;">Reason if short</th>
                         </tr>
                     </thead>
                     <tbody>${rows}</tbody>
@@ -205,13 +223,26 @@
             focusConfirm: false,
             preConfirm: () => {
                 const items = [];
+                let missing = 0, arrived = 0;
                 document.querySelectorAll('.cfm-qty').forEach(inp => {
                     const n = Number(inp.value);
-                    items.push({
-                        item: Number(inp.dataset.item),
-                        declared_quantity: isFinite(n) && n >= 0 ? Math.floor(n) : 0,
-                    });
+                    const qty = isFinite(n) && n >= 0 ? Math.min(Math.floor(n), Number(inp.dataset.owed)) : 0;
+                    const noteBox = document.querySelector(`.cfm-note[data-item="${inp.dataset.item}"]`);
+                    const note = noteBox ? noteBox.value.trim() : '';
+                    const short = qty < Number(inp.dataset.owed);
+                    if (short && !note) { missing += 1; noteBox && noteBox.classList.add('is-invalid'); }
+                    arrived += qty;
+                    items.push({ item: Number(inp.dataset.item), declared_quantity: qty,
+                                 note: short ? note : '' });
                 });
+                if (!arrived) {
+                    Swal.showValidationMessage('Enter the quantity that arrived on at least one item.');
+                    return false;
+                }
+                if (missing) {
+                    Swal.showValidationMessage(`Give a reason for each short item (${missing} missing).`);
+                    return false;
+                }
                 return {
                     items,
                     invoice_date: document.getElementById('cfmInvDate').value || '',

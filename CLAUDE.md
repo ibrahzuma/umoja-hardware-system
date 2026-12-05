@@ -399,8 +399,15 @@ draft/sent --confirm (Afisa Ugavi)--> awaiting_check --everything arrived--> rec
                                                                             arrives -> next round)
 ```
 
-- **Nothing reaches stock on a short delivery until an Admin confirms it** — not even the lines that arrived in
-  full. A complete delivery skips the Admin and is received immediately.
+- **Nothing reaches stock on an *unexplained* short delivery until an Admin confirms it** — not even the lines
+  that arrived in full. A complete delivery skips the Admin and is received immediately.
+- **A declared part delivery skips the Admin too.** At confirm, Afisa Ugavi keys what arrived per line
+  (`declared_quantity`) and must give a reason for any short line (`declared_note`). If the Store Manager then
+  counts at least the declared amount, the round is `part_declared`: it goes straight to stock, the order goes
+  to `partial`, and Afisa is notified. Counting *less* than declared is the discrepancy path above. The
+  declaration and reason are copied onto the round's `DeliveryCheckItem`s. Orders in `partial` show as
+  **"Stock still waiting for arrival"** (`{% awaiting_arrival %}` in `inventory/templatetags/po_tags.py`) on the
+  dashboard, the PO list and the Store Manager's verify list.
 - `PurchaseOrderItem.received_quantity` is the cumulative accepted quantity; `outstanding` (= `quantity −
   received_quantity`) is what the next round is checked against. Over-delivery is clamped at cross-check so the
   balance loop always terminates.

@@ -316,6 +316,11 @@ class PurchaseOrderItem(models.Model):
     # doesn't match. Cleared once the round is received.
     declared_quantity = models.PositiveIntegerField(null=True, blank=True,
                                                     help_text="Afisa Ugavi's declared received quantity for the pending round")
+    # Why Afisa declared less than was owed for the pending round. Required
+    # whenever the declared quantity is short; carried onto the round's
+    # DeliveryCheckItem at cross-check and cleared with the declaration.
+    declared_note = models.CharField(max_length=255, blank=True,
+                                     help_text="Afisa Ugavi's reason the pending round is short")
     received_quantity = models.PositiveIntegerField(
         default=0,
         help_text="Cumulative quantity accepted into stock across all delivery rounds",
@@ -350,6 +355,10 @@ class DeliveryCheck(models.Model):
     """
     DECISION_CHOICES = (
         ('complete', 'Delivered in full'),
+        # Afisa declared a part delivery (with a reason) and the Store Manager
+        # counted at least that much: it goes to stock with no Admin step and
+        # the balance stays owed on the order.
+        ('part_declared', 'Part delivery, as declared'),
         ('pending_comment', 'Awaiting Afisa Ugavi comment'),
         ('pending_admin', 'Awaiting admin decision'),
         ('approved', 'Confirmed by admin'),
@@ -411,6 +420,10 @@ class DeliveryCheckItem(models.Model):
     expected_quantity = models.PositiveIntegerField(help_text="What was still owed when this round was checked")
     delivered_quantity = models.PositiveIntegerField(default=0)
     note = models.CharField(max_length=255, blank=True, help_text="Store Manager's note on this item")
+    # Afisa Ugavi's declaration for this round, kept beside the count.
+    declared_quantity = models.PositiveIntegerField(null=True, blank=True)
+    declared_note = models.CharField(max_length=255, blank=True,
+                                     help_text="Afisa Ugavi's reason this round was short")
 
     class Meta:
         ordering = ['id']

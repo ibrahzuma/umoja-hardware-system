@@ -525,8 +525,10 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
                 setattr(po, field, (data.get(key) or '').strip()[:50])
                 fields.append(field)
 
-        # Afisa's declared received quantities (hint for the Store Manager).
-        declared = {}
+        # Afisa's declared received quantities, and why any line is short.
+        # A declared part delivery that the Store Manager then counts in full
+        # goes to stock with no Admin step, so a short line must say why.
+        declared, reasons = {}, {}
         for ln in (data.get('items') or []):
             try:
                 item_id = int(ln.get('item'))
@@ -537,12 +539,27 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
             except (TypeError, ValueError):
                 qty = 0
             declared[item_id] = qty
+            reasons[item_id] = (ln.get('note') or '').strip()[:255]
         if declared:
-            for it in po.outstanding_items():
+            pending = po.outstanding_items()
+            unexplained = [it.product.name for it in pending
+                           if it.id in declared and declared[it.id] < it.outstanding
+                           and not reasons.get(it.id)]
+            if unexplained:
+                return Response(
+                    {'detail': 'Explain why these are short: ' + ', '.join(unexplained) + '.'},
+                    status=status.HTTP_400_BAD_REQUEST)
+            if not any(declared.get(it.id, 0) > 0 for it in pending):
+                return Response({'detail': 'Nothing has arrived — enter the quantity received on '
+                                           'at least one item, or wait for the delivery.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            for it in pending:
                 if it.id in declared:
                     # Clamp to what is still owed — a round cannot take more.
                     it.declared_quantity = min(declared[it.id], it.outstanding)
-                    it.save(update_fields=['declared_quantity'])
+                    it.declared_note = (reasons.get(it.id, '')
+                                        if it.declared_quantity < it.outstanding else '')
+                    it.save(update_fields=['declared_quantity', 'declared_note'])
 
         is_balance = po.status == 'partial'
         po.status = 'awaiting_check'
@@ -633,25 +650,36 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
                 efd_number=po.delivery_efd_number,
                 dn_number=po.delivery_dn_number,
             )
+            declared_short = False
             for it in pending:
                 expected = it.outstanding
                 # Clamp over-delivery: accepting more than was ordered would
                 # leave a negative balance and the round loop would not settle.
                 delivered = min(delivered_map.get(it.id, 0), expected)
+                # What this round should hold: Afisa's declaration when there is
+                # one (a part delivery, already explained), else all that is owed.
+                promised = expected if it.declared_quantity is None else it.declared_quantity
                 DeliveryCheckItem.objects.create(
                     delivery_check=check, item=it, expected_quantity=expected,
                     delivered_quantity=delivered, note=notes_map.get(it.id, ''),
+                    declared_quantity=it.declared_quantity, declared_note=it.declared_note,
                 )
                 it.delivered_quantity = delivered
                 # Round over — clear Afisa's declaration so the next round
                 # starts blank rather than inheriting stale numbers.
                 it.declared_quantity = None
-                it.save(update_fields=['delivered_quantity', 'declared_quantity'])
-                if delivered != expected:
-                    mismatch = True
+                it.declared_note = ''
+                it.save(update_fields=['delivered_quantity', 'declared_quantity', 'declared_note'])
+                if delivered < promised:
+                    mismatch = True       # less than Afisa said arrived
+                elif delivered < expected:
+                    declared_short = True  # short, but exactly as declared
 
             check.has_discrepancy = mismatch
-            check.decision = 'pending_comment' if mismatch else 'complete'
+            if mismatch:
+                check.decision = 'pending_comment'
+            else:
+                check.decision = 'part_declared' if declared_short else 'complete'
             check.save(update_fields=['has_discrepancy', 'decision'])
 
             po.checked_by = request.user
@@ -667,8 +695,12 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
             po.delivery_dn_number = ''
 
             if not mismatch:
-                # Full delivery needs no admin sign-off — receive it now.
+                # The count agrees with what was declared, so there is nothing
+                # for the Admin to decide: receive it now. A declared part
+                # delivery leaves the balance owing on the order.
                 _receive_delivery(check)
+                if not po.is_fully_received:
+                    po.status = 'partial'
 
             po.save()
 
@@ -689,11 +721,28 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
                 icon_class='bi-exclamation-triangle',
             )
 
+        if not mismatch and po.status == 'partial':
+            waiting = ', '.join(f"{it.product.name} ({it.outstanding})"
+                                for it in po.outstanding_items())
+            notify(
+                po.created_by,
+                title=f"PO-{po.id:05d}: some items still waiting for arrival",
+                message=(f"The Store Manager received the part delivery you declared. "
+                         f"Still waiting for: {waiting}. Confirm the balance when it arrives."),
+                url='/inventory/purchase-orders/',
+                level='warning',
+            )
+
+        if mismatch:
+            detail = ('Cross-check saved. Less arrived than Afisa Ugavi declared — Afisa has been '
+                      'asked to comment. Nothing has been added to stock yet.')
+        elif po.status == 'partial':
+            detail = ('Cross-check saved. The part delivery is in stock; the rest of the order is '
+                      'still waiting for arrival.')
+        else:
+            detail = 'Cross-check saved. Delivery matches the order; stock updated.'
         return Response({
-            'detail': ('Cross-check saved. Shortfall flagged — Afisa Ugavi has been asked to comment. '
-                       'Nothing has been added to stock yet.'
-                       if mismatch else
-                       'Cross-check saved. Delivery matches the order; stock updated.'),
+            'detail': detail,
             'status': po.status, 'has_discrepancy': mismatch, 'round': check.round_number,
         }, status=status.HTTP_200_OK)
 

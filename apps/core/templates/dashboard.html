@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% load static %}
+{% load po_tags %}
 
 {% block title %}Dashboard · Umoja Hardware{% endblock %}
 
@@ -190,6 +191,7 @@
 {% endblock %}
 
 {% block content %}
+{% awaiting_arrival %}
 
 {% if is_accountant_dashboard %}
 {% include 'partials/dashboard_accountant_expenses.html' %}

@@ -837,3 +837,91 @@ class BackdatedDeliveryTest(DeliveryFlowTestCase):
         self.assertEqual(future.status_code, 400)
         self.assertFalse(DeliveryCheck.objects.filter(purchase_order=self.po).exists())
         self.assertEqual(self.stock_of(self.cement), 0)
+
+
+class DeclaredPartDeliveryTest(DeliveryFlowTestCase):
+    """Afisa Ugavi declares what arrived and why the rest is short; when the
+    Store Manager counts the same, it goes to stock with no Admin step and the
+    balance waits for arrival on the order."""
+
+    def declare(self, cement, iron, cement_note='', iron_note=''):
+        self.client.force_login(self.afisa)
+        return self.client.post(
+            f'/api/purchase-orders/{self.po.id}/confirm/',
+            {'items': [
+                {'item': self.cement_item.id, 'declared_quantity': cement, 'note': cement_note},
+                {'item': self.iron_item.id, 'declared_quantity': iron, 'note': iron_note},
+            ]},
+            content_type='application/json',
+        )
+
+    def test_a_short_line_needs_a_reason(self):
+        res = self.declare(100, 30)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('Iron Sheets', res.json()['detail'])
+        self.po.refresh_from_db()
+        self.assertEqual(self.po.status, 'sent')
+
+    def test_declared_part_delivery_goes_to_stock_and_the_rest_waits(self):
+        from apps.core.models import Notification
+        from apps.inventory.templatetags.po_tags import orders_awaiting_arrival
+        self.assertEqual(self.declare(100, 30, iron_note='Lorry full, rest on Friday').status_code, 200)
+        res = self.cross_check(100, 30)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(res.json()['has_discrepancy'])
+
+        self.po.refresh_from_db()
+        self.assertEqual(self.po.status, 'partial')
+        self.assertEqual((self.stock_of(self.cement), self.stock_of(self.iron)), (100, 30))
+        check = DeliveryCheck.objects.get(purchase_order=self.po)
+        self.assertEqual(check.decision, 'part_declared')
+        line = check.lines.get(item=self.iron_item)
+        self.assertEqual((line.declared_quantity, line.declared_note),
+                         (30, 'Lorry full, rest on Friday'))
+        self.assertTrue(Notification.objects.filter(
+            recipient=self.afisa, title__contains='still waiting for arrival').exists())
+
+        # The warning lists the order and exactly what is still to come.
+        waiting = orders_awaiting_arrival(self.store_manager)
+        self.assertEqual([row['po'].id for row in waiting], [self.po.id])
+        self.assertEqual([(it.product.name, it.outstanding) for it in waiting[0]['waiting']],
+                         [('Iron Sheets', 20)])
+        self.client.force_login(self.afisa)
+        page = self.client.get(reverse('inventory:purchase_order_list'))
+        self.assertContains(page, 'still waiting for arrival')
+        self.assertContains(page, f'PO-{self.po.id:05d}')
+
+        # The balance arrives: confirm again, count it, and the order closes.
+        self.assertEqual(self.declare(0, 20).status_code, 200)
+        self.assertEqual(self.cross_check(0, 20).status_code, 200)
+        self.po.refresh_from_db()
+        self.assertEqual(self.po.status, 'received')
+        self.assertEqual(self.stock_of(self.iron), 50)
+        self.assertEqual(orders_awaiting_arrival(self.store_manager), [])
+
+    def test_counting_less_than_declared_still_goes_to_the_admin(self):
+        self.declare(100, 30, iron_note='Rest on Friday')
+        res = self.cross_check(100, 25)
+        self.assertTrue(res.json()['has_discrepancy'])
+        self.po.refresh_from_db()
+        self.assertEqual(self.po.status, 'discrepancy')
+        self.assertEqual((self.stock_of(self.cement), self.stock_of(self.iron)), (0, 0))
+
+    def test_nothing_arrived_is_refused(self):
+        res = self.declare(0, 0, 'none', 'none')
+        self.assertEqual(res.status_code, 400)
+
+
+class AwaitingArrivalOnTheDashboardTest(DeliveryFlowTestCase):
+    def test_the_dashboard_shows_the_warning(self):
+        self.client.force_login(self.afisa)
+        self.client.post(f'/api/purchase-orders/{self.po.id}/confirm/', {'items': [
+            {'item': self.cement_item.id, 'declared_quantity': 100},
+            {'item': self.iron_item.id, 'declared_quantity': 10, 'note': 'Rest next week'},
+        ]}, content_type='application/json')
+        self.cross_check(100, 10)
+        self.client.force_login(self.admin)
+        page = self.client.get(reverse('dashboard'))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Stock still waiting for arrival')
+        self.assertContains(page, 'Iron Sheets')
