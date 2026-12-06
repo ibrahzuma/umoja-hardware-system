@@ -1,7 +1,8 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from . import views
-from .stock_summary import StockSummaryView, StockSummaryExportView
+from .stock_summary import (StockSummaryView, StockSummaryExportView,
+                            StockLedgerView, StockLedgerExportView)
 
 router = DefaultRouter()
 router.register(r'branches', views.BranchViewSet)
@@ -53,6 +54,8 @@ urlpatterns = [
     path('reports/stock-movements/', views.StockMovementReportView.as_view(), name='stock_movement_report'),
     path('reports/stock-summary/', StockSummaryView.as_view(), name='stock_summary'),
     path('reports/stock-summary/export/', StockSummaryExportView.as_view(), name='stock_summary_export'),
+    path('reports/stock-ledger/', StockLedgerView.as_view(), name='stock_ledger'),
+    path('reports/stock-ledger/export/', StockLedgerExportView.as_view(), name='stock_ledger_export'),
     path('reports/stock-movements/export/', views.StockMovementExportView.as_view(), name='stock_movement_export'),
 
     path('purchases/report/', views.PurchaseReportView.as_view(), name='purchase_report'),

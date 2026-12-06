@@ -934,9 +934,9 @@ class AwaitingArrivalOnTheDashboardTest(DeliveryFlowTestCase):
         self.assertContains(page, 'Iron Sheets')
 
 
-class StockSummaryReportTest(TestCase):
-    """Reports -> Stock Summary: opening, in, out and closing per item, out
-    counted by deliveries or by sales, and the columns always add up."""
+class _StockReportData:
+    """Cement at Main Branch, 70 on hand: sale A (Nov 27, 30, delivered Nov 28),
+    sale B (Dec 1, 25: 10 delivered Dec 2, 5 on Dec 10), +20 found on Dec 3."""
 
     def setUp(self):
         import datetime as dt
@@ -970,6 +970,11 @@ class StockSummaryReportTest(TestCase):
 
     URL = '/inventory/reports/stock-summary/?date_from=2026-12-01&date_to=2026-12-05'
 
+
+class StockSummaryReportTest(_StockReportData, TestCase):
+    """Reports -> Stock Summary: opening, in, out and closing per item, out
+    counted by deliveries or by sales, and the columns always add up."""
+
     def row(self, basis):
         rows = self.client.get(self.URL + '&basis=' + basis).context['rows']
         self.assertEqual([r['item'] for r in rows], ['CEMENT'])
@@ -999,3 +1004,51 @@ class StockSummaryReportTest(TestCase):
         self.assertEqual([ws['A4'].value, ws['A5'].value], [' - ALL BRANCHES', ' - SALES'])
         self.assertEqual([c.value for c in ws[6]], ['ITEM NAME', 'OPENING BALANCE', 'IN', 'OUT', 'CLOSING BALANCE'])
         self.assertEqual([c.value for c in ws[7]], ['CEMENT', 65, 20, 25, 60])
+
+
+class StockLedgerReportTest(_StockReportData, TestCase):
+    """Reports -> Stock Ledger: one item movement by movement; its opening and
+    closing are the summary's. Reuses the summary's data."""
+
+    def ledger(self, basis):
+        res = self.client.get(self.URL.replace('stock-summary', 'stock-ledger')
+                              + f'&basis={basis}&product={self.cement.id}')
+        self.assertEqual(res.status_code, 200)
+        return res.context
+
+    def test_by_deliveries(self):
+        ctx = self.ledger('deliveries')
+        self.assertEqual(ctx['opening'], 65)
+        self.assertEqual([(r['date'].day, r['branch'], r['in'], r['out'], r['balance']) for r in ctx['rows']],
+                         [(2, 'Main Branch', 0, 10, 55), (3, 'Main Branch', 20, 0, 75)])
+        self.assertTrue(ctx['rows'][1]['order_no'].startswith('ADJ-'))   # an adjustment quotes its own number
+        self.assertEqual(ctx['closing'], 75)
+
+    def test_by_sales(self):
+        ctx = self.ledger('sales')
+        self.assertEqual([(r['date'].day, r['in'], r['out'], r['balance']) for r in ctx['rows']],
+                         [(1, 0, 25, 40), (3, 20, 0, 60)])
+        self.assertEqual(ctx['closing'], 60)
+
+    def test_a_sale_row_carries_its_references(self):
+        from apps.sales.models import Sale
+        Sale.objects.filter(invoice_number='B').update(order_number='106409', pi_number='PI-9',
+                                                       customer_name='KOJAS')
+        row = self.ledger('sales')['rows'][0]
+        self.assertEqual((row['order_no'], row['pi_no'], row['customer']), ('106409', 'PI-9', 'KOJAS'))
+
+    def test_excel(self):
+        import io
+        from openpyxl import load_workbook
+        res = self.client.get('/inventory/reports/stock-ledger/export/?date_from=2026-12-01&date_to=2026-12-05'
+                              f'&basis=deliveries&product={self.cement.id}')
+        ws = load_workbook(io.BytesIO(res.content)).active
+        self.assertEqual(ws['A1'].value, 'STOCK LEDGER')
+        self.assertEqual([c.value for c in ws[8]],
+                         ['DATE', 'BRANCH', 'ORDER NO', 'PI NO', 'CUSTOMER NAME', 'IN', 'OUT', 'RUNNING BALANCE'])
+        self.assertEqual(ws['H9'].value, 65)       # opening
+        self.assertEqual(ws['H12'].value, 75)      # closing
+
+    def test_no_item_picked_shows_the_picker(self):
+        res = self.client.get('/inventory/reports/stock-ledger/')
+        self.assertContains(res, 'Select a stock item')

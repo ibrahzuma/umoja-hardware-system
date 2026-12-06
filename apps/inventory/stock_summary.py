@@ -1,4 +1,10 @@
-"""Stock Summary — per item: opening balance, in, out, closing balance.
+"""Stock Summary and Stock Ledger.
+
+Stock Summary — per item: opening balance, in, out, closing balance.
+Stock Ledger — one item, movement by movement, with a running balance
+(DATE, BRANCH, ORDER NO, PI NO, CUSTOMER NAME, IN, OUT, RUNNING BALANCE).
+Both are built from the same rows and the same anchor, so the ledger's
+opening and last balance are exactly the summary's opening and closing.
 
 The office's sheet: STOCK SUMMARY REPORT, a PERIOD, "based on" one branch or
 all of them and on SALES or DELIVERIES, then ITEM NAME, OPENING BALANCE, IN,
@@ -75,17 +81,16 @@ def _sale_rows(product_ids, branch_id, basis):
     if basis == 'deliveries':
         rounds = (SaleItemDelivery.objects
                   .filter(item__product_id__in=product_ids)
-                  .select_related('item__sale'))
+                  .select_related('item__sale__customer', 'item__sale__branch'))
         if branch_id:
             rounds = rounds.filter(item__sale__branch_id=branch_id)
         for d in rounds:
-            rows.append(movements.Movement(
-                date=d.delivered_at, reference=d.item.sale.invoice_number, kind='delivery',
-                label='Delivered', detail='', branch='', product_id=d.item.product_id,
-                qty_out=d.quantity))
+            rows.append(_sale_movement(d.item.sale, d.item.product_id, d.delivered_at,
+                                       d.quantity, 'delivery', 'Delivered'))
         return rows, undelivered
 
-    items = SaleItem.objects.filter(product_id__in=product_ids).select_related('sale')
+    items = (SaleItem.objects.filter(product_id__in=product_ids)
+             .select_related('sale__customer', 'sale__branch'))
     if branch_id:
         items = items.filter(sale__branch_id=branch_id)
     for it in items:
@@ -98,10 +103,39 @@ def _sale_rows(product_ids, branch_id, basis):
             sold = max(it.quantity or 0, delivered)
             undelivered[it.product_id] += max((it.quantity or 0) - delivered, 0)
         if sold:
-            rows.append(movements.Movement(
-                date=sale.created_at, reference=sale.invoice_number, kind='sale',
-                label='Sold', detail='', branch='', product_id=it.product_id, qty_out=sold))
+            rows.append(_sale_movement(sale, it.product_id, sale.created_at, sold, 'sold', 'Sold'))
     return rows, undelivered
+
+
+def _sale_movement(sale, product_id, when, qty, kind, label):
+    row = movements.Movement(
+        date=when, reference=sale.invoice_number or f'SALE-{sale.id}', kind=kind, label=label,
+        detail=(sale.customer.name if sale.customer_id else (sale.customer_name or 'Walk-in Customer')),
+        branch=sale.branch.name if sale.branch_id else '', product_id=product_id, qty_out=qty)
+    row.order_no = sale.order_number or ''
+    row.pi_no = sale.pi_number or ''
+    return row
+
+
+def _item_rows(product_ids, branch_id, basis):
+    """Every movement of these products, the sales side by basis, grouped by
+    product; and the anchor (stock on hand, less what is sold but not
+    delivered on the sales basis)."""
+    by_product = defaultdict(list)
+    for row in movements.collect_movements(product_ids, branch_id=branch_id):
+        if row.kind != 'sale':          # the sales side is added by basis below
+            by_product[row.product_id].append(row)
+    sale_rows, undelivered = _sale_rows(product_ids, branch_id, basis)
+    for row in sale_rows:
+        by_product[row.product_id].append(row)
+
+    stock = Stock.objects.filter(product_id__in=product_ids)
+    if branch_id:
+        stock = stock.filter(branch_id=branch_id)
+    on_hand = {r['product_id']: r['qty'] or 0
+               for r in stock.values('product_id').annotate(qty=Sum('quantity'))}
+    anchors = {pid: on_hand.get(pid, 0) - undelivered.get(pid, 0) for pid in product_ids}
+    return by_product, anchors
 
 
 def _local_day(moment):
@@ -112,12 +146,14 @@ def _local_day(moment):
     return moment
 
 
-def _summarise(rows, anchor, date_from, date_to):
-    """Opening, in, out and closing for one item over the period."""
+def _ledger(rows, anchor, date_from, date_to):
+    """The balance brought into the period and the period's rows, each with
+    the in/out it amounted to (a correction's change shown as one or the
+    other) and the balance it left."""
     rows = sorted(rows, key=lambda r: (r.date, r.reference))
     start = anchor - movements._run_balance(rows, 0)   # what the records don't explain
     balance = opening = start
-    qty_in = qty_out = 0
+    shown = []
     for row in rows:
         before = balance
         balance = row.set_to if row.is_correction else balance + row.qty_in - row.qty_out
@@ -127,15 +163,30 @@ def _summarise(rows, anchor, date_from, date_to):
             continue
         if day > date_to:
             break
+        qty_in, qty_out = row.qty_in, row.qty_out
         if row.is_correction:
             delta = balance - before
-            if delta > 0:
-                qty_in += delta
-            else:
-                qty_out -= delta
-        else:
-            qty_in += row.qty_in
-            qty_out += row.qty_out
+            qty_in, qty_out = (delta, 0) if delta > 0 else (0, -delta)
+        shown.append({
+            'date': day,
+            'branch': row.branch if row.branch != '—' else '',
+            'order_no': getattr(row, 'order_no', None) or ('' if hasattr(row, 'pi_no') else row.reference),
+            'pi_no': getattr(row, 'pi_no', ''),
+            'invoice': row.reference if hasattr(row, 'pi_no') else '',
+            'customer': row.detail,
+            'label': row.label,
+            'in': qty_in,
+            'out': qty_out,
+            'balance': balance,
+        })
+    return opening, shown
+
+
+def _summarise(rows, anchor, date_from, date_to):
+    """Opening, in, out and closing for one item over the period."""
+    opening, shown = _ledger(rows, anchor, date_from, date_to)
+    qty_in = sum(r['in'] for r in shown)
+    qty_out = sum(r['out'] for r in shown)
     return {'opening': opening, 'in': qty_in, 'out': qty_out, 'closing': opening + qty_in - qty_out}
 
 
@@ -151,28 +202,13 @@ def summary_rows(f):
     if not ids:
         return []
 
-    branch_id = f['branch_id'] or None
-    by_product = defaultdict(list)
-    for row in movements.collect_movements(ids, branch_id=branch_id):
-        if row.kind != 'sale':          # the sales side is added by basis below
-            by_product[row.product_id].append(row)
-    sale_rows, undelivered = _sale_rows(ids, branch_id, f['basis'])
-    for row in sale_rows:
-        by_product[row.product_id].append(row)
-
-    stock = Stock.objects.filter(product_id__in=ids)
-    if branch_id:
-        stock = stock.filter(branch_id=branch_id)
-    on_hand = {r['product_id']: r['qty'] or 0
-               for r in stock.values('product_id').annotate(qty=Sum('quantity'))}
-
+    by_product, anchors = _item_rows(ids, f['branch_id'] or None, f['basis'])
     out = []
     for p in products:
-        anchor = on_hand.get(p.id, 0) - undelivered.get(p.id, 0)
-        s = _summarise(by_product.get(p.id, []), anchor, f['date_from'], f['date_to'])
+        s = _summarise(by_product.get(p.id, []), anchors[p.id], f['date_from'], f['date_to'])
         if not any((s['opening'], s['in'], s['out'], s['closing'])):
             continue      # nothing held and nothing moved: not worth a line
-        s.update(item=p.name, sku=p.sku or '', unit=p.get_unit_display())
+        s.update(item=p.name, sku=p.sku or '', unit=p.get_unit_display(), product_id=p.id)
         out.append(s)
     return out
 
@@ -267,6 +303,135 @@ class StockSummaryExportView(_ReportAccess, View):
 
         name = 'stock_summary_%s_%s_to_%s.xlsx' % (f['basis'], f['date_from'].isoformat(),
                                                    f['date_to'].isoformat())
+        resp = HttpResponse(
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        resp['Content-Disposition'] = 'attachment; filename="%s"' % name
+        wb.save(resp)
+        return resp
+
+
+# --------------------------------------------------------------------------
+# Stock Ledger — one item
+# --------------------------------------------------------------------------
+
+def ledger_for(f, product):
+    by_product, anchors = _item_rows([product.id], f['branch_id'] or None, f['basis'])
+    opening, rows = _ledger(by_product.get(product.id, []), anchors[product.id],
+                            f['date_from'], f['date_to'])
+    return opening, rows
+
+
+def _ledger_product(request):
+    pid = request.GET.get('product') or ''
+    if not pid.isdigit():
+        return None
+    return Product.objects.exclude(product_type='service').filter(id=pid).first()
+
+
+class StockLedgerView(_ReportAccess, TemplateView):
+    template_name = 'inventory/stock_ledger.html'
+    paginate_by = 100
+
+    def get_context_data(self, **kwargs):
+        from urllib.parse import urlencode
+        from django.core.paginator import Paginator
+        ctx = super().get_context_data(**kwargs)
+        f = summary_filters(self.request)
+        product = _ledger_product(self.request)
+        opening, rows = ledger_for(f, product) if product else (0, [])
+        page = Paginator(rows, self.paginate_by).get_page(self.request.GET.get('page'))
+        query = {'date_from': f['date_from'].isoformat(), 'date_to': f['date_to'].isoformat(),
+                 'basis': f['basis']}
+        if product:
+            query['product'] = product.id
+        if f['branch_id']:
+            query['branch'] = f['branch_id']
+        branch_label, basis_label = _basis_label(f)
+        total_in = sum(r['in'] for r in rows)
+        total_out = sum(r['out'] for r in rows)
+        ctx.update({
+            'title': 'Stock Ledger',
+            'product': product,
+            'products': (Product.objects.exclude(product_type='service')
+                         .order_by('name').values('id', 'name', 'sku')),
+            'opening': opening,
+            'rows': page.object_list,
+            'page_obj': page,
+            'line_count': len(rows),
+            'total_in': total_in,
+            'total_out': total_out,
+            'closing': opening + total_in - total_out,
+            'f': f,
+            'bases': BASES,
+            'branch_label': branch_label,
+            'basis_label': basis_label,
+            'branches': Branch.objects.order_by('name'),
+            'querystring': urlencode(query),
+        })
+        return ctx
+
+
+class StockLedgerExportView(_ReportAccess, View):
+    def get(self, request, *args, **kwargs):
+        from openpyxl import Workbook
+        from openpyxl.styles import Alignment, Border, Font, Side
+
+        f = summary_filters(request)
+        product = _ledger_product(request)
+        if product is None:
+            return HttpResponse('Pick a stock item first.', status=400)
+        opening, rows = ledger_for(f, product)
+        branch_label, basis_label = _basis_label(f)
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'Stock Ledger'
+        big = Font(size=14)
+        ws['A1'] = 'STOCK LEDGER'
+        ws['A1'].font = Font(size=14, bold=True)
+        ws['A2'], ws['B2'] = 'ITEM', product.name + (f' ({product.sku})' if product.sku else '')
+        ws['A3'], ws['C3'], ws['D3'] = ('PERIOD', f['date_from'].strftime('%d/%m/%Y'),
+                                        f['date_to'].strftime('%d/%m/%Y'))
+        ws['A4'] = 'BASED ON'
+        ws['A5'] = ' - %s' % branch_label.upper()
+        ws['A6'] = ' - %s' % basis_label.upper()
+        for cell in ('A2', 'B2', 'A3', 'C3', 'D3', 'A4', 'A5', 'A6'):
+            ws[cell].font = big
+
+        thin = Side(style='thin', color='000000')
+        box = Border(left=thin, right=thin, top=thin, bottom=thin)
+        headers = ['DATE', 'BRANCH', 'ORDER NO', 'PI NO', 'CUSTOMER NAME', 'IN', 'OUT', 'RUNNING BALANCE']
+        r = 8
+        for col, text in enumerate(headers, start=1):
+            c = ws.cell(row=r, column=col, value=text)
+            c.font = big
+            c.border = box
+
+        def put(values, bold=False):
+            nonlocal r
+            r += 1
+            for col, v in enumerate(values, start=1):
+                c = ws.cell(row=r, column=col, value=v)
+                c.border = box
+                if bold:
+                    c.font = Font(bold=True)
+                if col == 1 and v and not isinstance(v, str):
+                    c.number_format = 'DD/MM/YYYY'
+                    c.alignment = Alignment(horizontal='left')
+
+        put([f['date_from'], '', '', '', 'Opening balance', None, None, opening], bold=True)
+        for row in rows:
+            put([row['date'], row['branch'], row['order_no'], row['pi_no'], row['customer'],
+                 row['in'] or None, row['out'] or None, row['balance']])
+        put(['', '', '', '', 'TOTAL / CLOSING', sum(x['in'] for x in rows), sum(x['out'] for x in rows),
+             opening + sum(x['in'] for x in rows) - sum(x['out'] for x in rows)], bold=True)
+
+        for col, width in zip('ABCDEFGH', (14, 18, 16, 14, 34, 10, 10, 20)):
+            ws.column_dimensions[col].width = width
+        ws.freeze_panes = 'A9'
+
+        safe = ''.join(ch if ch.isalnum() else '_' for ch in product.name)[:40]
+        name = 'stock_ledger_%s_%s_to_%s.xlsx' % (safe, f['date_from'].isoformat(), f['date_to'].isoformat())
         resp = HttpResponse(
             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         resp['Content-Disposition'] = 'attachment; filename="%s"' % name

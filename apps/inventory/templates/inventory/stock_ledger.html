@@ -1,0 +1,179 @@
+{% extends 'base.html' %}
+{% load humanize %}
+
+{% block title %}Stock Ledger{% endblock %}
+
+{% block extra_css %}
+<style>
+    .summary-head { font-size: 1.05rem; }
+    .summary-head td { padding: .1rem .9rem .1rem 0; }
+    #stockLedgerTable th, #stockLedgerTable td { border: 1px solid #333; }
+    #stockLedgerTable thead th { text-transform: uppercase; font-weight: 600; background: #fff; }
+    @media print { .no-print, .sidebar, .topbar, nav { display: none !important; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2 no-print">
+    <div>
+        <h2 class="text-primary fw-bold mb-1"><i class="bi bi-journal-text me-2"></i>Stock Ledger</h2>
+        <p class="text-muted mb-0 small">One stock item, movement by movement, with the balance after each.
+            Out is counted by deliveries (goods that left the shelf) or by sales (goods sold, delivered or not).</p>
+    </div>
+    {% if product %}
+    <div class="d-flex gap-2">
+        <button class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i> Print</button>
+        <a class="btn btn-success" href="{% url 'inventory:stock_ledger_export' %}?{{ querystring }}">
+            <i class="bi bi-file-earmark-excel"></i> Export Excel
+        </a>
+    </div>
+    {% endif %}
+</div>
+
+<div class="card shadow-sm mb-3 no-print">
+    <div class="card-body">
+        <form method="get" class="row g-3 align-items-end">
+            <div class="col-md-4">
+                <label class="form-label small fw-semibold">Stock item</label>
+                <input type="text" class="form-control mb-1" id="itemFilter" placeholder="Type to narrow the list…"
+                       autocomplete="off" oninput="narrowItems()">
+                <select name="product" id="itemSelect" class="form-select" required>
+                    <option value="">— Select stock item —</option>
+                    {% for p in products %}
+                    <option value="{{ p.id }}" {% if product and product.id == p.id %}selected{% endif %}>{{ p.name }}{% if p.sku %} ({{ p.sku }}){% endif %}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">From date</label>
+                <input type="date" name="date_from" class="form-control" value="{{ f.date_from|date:'Y-m-d' }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">To date</label>
+                <input type="date" name="date_to" class="form-control" value="{{ f.date_to|date:'Y-m-d' }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">Branch</label>
+                <select name="branch" class="form-select" {% if f.branch_locked %}disabled{% endif %}>
+                    <option value="">All branches</option>
+                    {% for br in branches %}
+                    <option value="{{ br.id }}" {% if f.branch_id == br.id|stringformat:'s' %}selected{% endif %}>{{ br.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">Based on</label>
+                <select name="basis" class="form-select">
+                    {% for value, label in bases %}
+                    <option value="{{ value }}" {% if f.basis == value %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-12 d-flex gap-2">
+                <button type="submit" class="btn btn-primary"><i class="bi bi-funnel"></i> Show</button>
+                <a href="{% url 'inventory:stock_ledger' %}" class="btn btn-outline-secondary">Reset</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% if product %}
+<div class="card shadow-sm">
+    <div class="card-body">
+        <h5 class="fw-bold mb-2">STOCK LEDGER</h5>
+        <table class="summary-head mb-3">
+            <tr><td>ITEM</td><td colspan="2"><strong>{{ product.name }}</strong>{% if product.sku %} ({{ product.sku }}){% endif %}</td></tr>
+            <tr><td>PERIOD</td><td>{{ f.date_from|date:"d/m/Y" }}</td><td>{{ f.date_to|date:"d/m/Y" }}</td></tr>
+            <tr><td>BASED ON</td><td colspan="2">{{ branch_label|upper }} &middot; {{ basis_label|upper }}</td></tr>
+        </table>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0" id="stockLedgerTable" data-no-paginate>
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Branch</th>
+                        <th>Order No</th>
+                        <th>PI No</th>
+                        <th>Customer Name</th>
+                        <th class="text-end">In</th>
+                        <th class="text-end">Out</th>
+                        <th class="text-end">Running Balance</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% if page_obj.number == 1 %}
+                    <tr class="fw-semibold table-light">
+                        <td>{{ f.date_from|date:"d/m/Y" }}</td>
+                        <td colspan="4">Opening balance</td>
+                        <td></td><td></td>
+                        <td class="text-end">{{ opening|intcomma }}</td>
+                    </tr>
+                    {% endif %}
+                    {% for r in rows %}
+                    <tr>
+                        <td>{{ r.date|date:"d/m/Y" }}</td>
+                        <td>{{ r.branch }}</td>
+                        <td>{{ r.order_no }}</td>
+                        <td>{{ r.pi_no }}</td>
+                        <td>{{ r.customer }}<div><small class="text-muted">{{ r.label }}{% if r.invoice %} &middot; {{ r.invoice }}{% endif %}</small></div></td>
+                        <td class="text-end">{% if r.in %}{{ r.in|intcomma }}{% endif %}</td>
+                        <td class="text-end">{% if r.out %}{{ r.out|intcomma }}{% endif %}</td>
+                        <td class="text-end fw-semibold {% if r.balance < 0 %}text-danger{% endif %}">{{ r.balance|intcomma }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="8" class="text-center text-muted py-4">No movements in this period.</td></tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr class="fw-bold">
+                        <td colspan="5" class="text-end">TOTAL / CLOSING ({{ line_count|intcomma }} movement{{ line_count|pluralize }})</td>
+                        <td class="text-end">{{ total_in|intcomma }}</td>
+                        <td class="text-end">{{ total_out|intcomma }}</td>
+                        <td class="text-end">{{ closing|intcomma }}</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+        {% if page_obj.has_other_pages %}
+        <div class="d-flex justify-content-between align-items-center mt-3 no-print flex-wrap gap-2">
+            <small class="text-muted">Showing {{ page_obj.start_index|intcomma }}–{{ page_obj.end_index|intcomma }}
+                of {{ line_count|intcomma }} movements, 100 per page. Export Excel for all of them.</small>
+            <nav><ul class="pagination pagination-sm mb-0">
+                {% if page_obj.has_previous %}
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page=1">&laquo; First</a></li>
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page={{ page_obj.previous_page_number }}">Previous</a></li>
+                {% endif %}
+                <li class="page-item disabled"><span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span></li>
+                {% if page_obj.has_next %}
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page={{ page_obj.next_page_number }}">Next</a></li>
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page={{ page_obj.paginator.num_pages }}">Last &raquo;</a></li>
+                {% endif %}
+            </ul></nav>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% else %}
+<div class="card shadow-sm"><div class="card-body text-center text-muted py-5">
+    <i class="bi bi-journal-text fs-1 d-block mb-2"></i>Select a stock item, then press Show.
+</div></div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    // Narrow the item list as you type, keeping the chosen item visible.
+    function narrowItems() {
+        const term = document.getElementById('itemFilter').value.trim().toLowerCase();
+        const sel = document.getElementById('itemSelect');
+        let first = null;
+        for (const opt of sel.options) {
+            if (!opt.value) continue;
+            const hit = !term || opt.textContent.toLowerCase().includes(term);
+            opt.hidden = !hit;
+            if (hit && !first) first = opt;
+        }
+        if (term && first && (sel.selectedIndex <= 0 || sel.options[sel.selectedIndex].hidden)) first.selected = true;
+    }
+</script>
+{% endblock %}

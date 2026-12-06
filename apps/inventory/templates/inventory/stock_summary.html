@@ -99,7 +99,7 @@
                 <tbody>
                     {% for r in rows %}
                     <tr>
-                        <td>{{ r.item }}{% if r.unit %} <small class="text-muted">({{ r.unit }})</small>{% endif %}</td>
+                        <td><a href="{% url 'inventory:stock_ledger' %}?{{ querystring }}&product={{ r.product_id }}" class="text-decoration-none" title="Open this item's stock ledger">{{ r.item }}</a>{% if r.unit %} <small class="text-muted">({{ r.unit }})</small>{% endif %}</td>
                         <td class="text-end">{{ r.opening|intcomma }}</td>
                         <td class="text-end">{{ r.in|intcomma }}</td>
                         <td class="text-end">{{ r.out|intcomma }}</td>
