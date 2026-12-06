@@ -169,6 +169,10 @@
 
         await Promise.all([fetchCategories(), fetchProducts()]);
 
+        // Arrived from the top-bar search: show just what was searched for.
+        const q = new URLSearchParams(window.location.search).get('q');
+        if (q) { document.getElementById('searchInput').value = q; filterProducts(); }
+
         document.getElementById('productForm').addEventListener('submit', handleFormSubmit);
 
         // Auto-open modal if this is a 'create' route

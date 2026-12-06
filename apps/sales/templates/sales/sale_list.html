@@ -9,6 +9,20 @@
     </a>
 </div>
 
+<!-- Search: also filled from ?q= when you pick a sale in the top-bar search -->
+<div class="card shadow-sm mb-3">
+    <div class="card-body py-2">
+        <div class="input-group">
+            <span class="input-group-text"><i class="bi bi-search"></i></span>
+            <input type="search" id="saleSearch" class="form-control"
+                   placeholder="Search invoice, PI no., order no., LPO, customer..."
+                   autocomplete="off" oninput="applySaleSearch()">
+            <button class="btn btn-outline-secondary" type="button" id="saleSearchClear"
+                    onclick="clearSaleSearch()" hidden>Show all</button>
+        </div>
+    </div>
+</div>
+
 <!-- Sales Table -->
 <div class="card shadow-sm">
     <div class="card-body p-0">
@@ -284,16 +298,39 @@
     // Admin-only "Edit" of the header fields (customer / references / amount).
     const CAN_EDIT_DETAILS = {% if user.is_superuser or user.is_admin_role %}true{% else %}false{% endif %};
 
-    document.addEventListener('DOMContentLoaded', fetchSales);
+    document.addEventListener('DOMContentLoaded', () => {
+        const q = new URLSearchParams(window.location.search).get('q');
+        if (q) document.getElementById('saleSearch').value = q;
+        fetchSales();
+    });
 
     async function fetchSales() {
         try {
             const response = await fetch('/api/sales/');
             sales = await response.json();
-            renderTable(sales);
+            applySaleSearch();
         } catch (e) {
             console.error(e);
         }
+    }
+
+    // Narrow the table to what the search box holds. Every refresh (after a
+    // payment, an edit, a delete) goes through here, so the filter sticks.
+    function applySaleSearch() {
+        const term = document.getElementById('saleSearch').value.trim().toLowerCase();
+        document.getElementById('saleSearchClear').hidden = !term;
+        if (!term) { renderTable(sales); return; }
+        renderTable(sales.filter(s => [
+            s.invoice_number, s.pi_number, s.order_number, s.lp_number,
+            s.customer_name, s.created_by_name, s.salesperson_name,
+        ].some(v => v && String(v).toLowerCase().includes(term))));
+    }
+
+    function clearSaleSearch() {
+        document.getElementById('saleSearch').value = '';
+        // Drop ?q= so a reload shows everything too.
+        history.replaceState(null, '', window.location.pathname);
+        applySaleSearch();
     }
 
     function renderTable(data) {
@@ -301,7 +338,7 @@
         tbody.innerHTML = '';
 
         if (data.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">No sales found</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center py-4 text-muted">No sales found</td></tr>';
             return;
         }
 

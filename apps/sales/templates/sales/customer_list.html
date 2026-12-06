@@ -13,6 +13,16 @@
     </div>
 </div>
 
+<div class="card shadow-sm mb-3">
+    <div class="card-body py-2">
+        <div class="input-group">
+            <span class="input-group-text"><i class="bi bi-search"></i></span>
+            <input type="search" id="listSearch" class="form-control" placeholder="Search name, phone, email, TIN..."
+                   autocomplete="off" oninput="applyListSearch()">
+        </div>
+    </div>
+</div>
+
 <div class="card shadow-sm">
     <div class="card-body p-0">
         <div class="table-responsive">
@@ -42,11 +52,34 @@
 
 {% block extra_js %}
 <script>
+    // Search box, also filled from ?q= when arriving from the top-bar search.
+    function listSearchTerm() {
+        return document.getElementById('listSearch').value.trim().toLowerCase();
+    }
+    function matchesSearch(row, fields) {
+        const term = listSearchTerm();
+        return !term || fields.some(f => row[f] && String(row[f]).toLowerCase().includes(term));
+    }
+    document.addEventListener('DOMContentLoaded', () => {
+        const q = new URLSearchParams(window.location.search).get('q');
+        if (q) document.getElementById('listSearch').value = q;
+    });
+
+    let customers = [];
+    const CUSTOMER_FIELDS = ['name', 'phone', 'email', 'address', 'tin', 'vrn'];
+    function applyListSearch() {
+        renderCustomers(customers.filter(c => matchesSearch(c, CUSTOMER_FIELDS)));
+    }
+
     document.addEventListener('DOMContentLoaded', async () => {
         try {
             const res = await fetch('/api/customers/');
-            const data = await res.json();
+            customers = await res.json();
+            applyListSearch();
+        } catch (e) { console.error(e); }
+    });
 
+    function renderCustomers(data) {
             const tbody = document.getElementById('customerTableBody');
             tbody.innerHTML = '';
 
@@ -76,8 +109,7 @@
                 `;
                 tbody.appendChild(tr);
             });
-        } catch (e) { console.error(e); }
-    });
+    }
 
     async function deleteCustomer(id) {
         if (!confirm('Are you sure you want to delete this customer?')) return;
