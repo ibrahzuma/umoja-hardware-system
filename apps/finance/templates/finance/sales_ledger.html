@@ -85,7 +85,7 @@
             </div>
             <div class="col-md-2">
                 <select id="statusFilter" class="form-select" onchange="render()">
-                    <option value="pending">Pending</option>
+                    <option value="pending">Pending (incl. part paid)</option>
                     <option value="">All statuses</option>
                     <option value="posted">Posted</option>
                     <option value="queried">Queried</option>
@@ -300,7 +300,9 @@
             const res = await fetch('/api/sales-ledger/summary/');
             if (!res.ok) return;
             const s = await res.json();
-            document.getElementById('statPending').innerText = s.pending_count;
+            const part = entries.filter(partlyPaid).length;
+            document.getElementById('statPending').innerHTML = s.pending_count
+                + (part ? ' <small class="text-muted fs-6 fw-normal">+ ' + part + ' part paid</small>' : '');
             document.getElementById('statValue').innerText = money(s.pending_value);
             document.getElementById('statPosted').innerText = s.posted_count;
             document.getElementById('statQueried').innerText = s.queried_count;
@@ -315,6 +317,16 @@
         pending: 'bg-warning text-dark', posted: 'bg-success', queried: 'bg-danger'
     };
 
+    // A posted sale whose money has only partly come in still needs Accounts:
+    // the rest has to be received (Add another receipt). It stays under
+    // "Pending" until it is fully paid, so it is not lost among the posted.
+    function partlyPaid(e) {
+        if (e.status !== 'posted') return false;
+        if (e.sale_status === 'cancelled' || e.sale_status === 'deleted') return false;
+        const total = Number(e.total_amount || 0), got = Number(e.confirmed_amount || 0);
+        return got < total && (got > 0 || e.settlement === 'part_paid');
+    }
+
     function visible(ignoreFilters) {
         const term = (document.getElementById('searchInput').value || '').trim().toLowerCase();
         if (ignoreFilters) return entries.filter(e => searchText(e).includes(term));
@@ -326,7 +338,8 @@
 
         return entries.filter(e => {
             return searchText(e).includes(term)
-                && (status ? e.status === status : true)
+                && (status === 'pending' ? (e.status === 'pending' || partlyPaid(e))
+                    : status ? e.status === status : true)
                 && (settlement ? e.settlement === settlement : true)
                 && (month ? MonthGroup.key(e.sale_date) === month : true)
                 && (branch ? String(e.branch) === branch : true)
@@ -434,6 +447,10 @@
             <td>${moneyCell(e)}</td>
             <td><span class="badge ${STATUS_BADGE[e.status] || 'bg-secondary'}">
                     ${escapeHtml(e.status_display || '')}</span>
+                ${partlyPaid(e) ? '<div><span class="badge bg-warning text-dark mt-1">Part paid</span>'
+                    + '<small class="text-muted d-block">'
+                    + money(Number(e.total_amount || 0) - Number(e.confirmed_amount || 0))
+                    + ' still to come in</small></div>' : ''}
                 ${e.note ? '<div><small class="text-muted">' + escapeHtml(e.note) + '</small></div>' : ''}
                 ${e.voucher ? '<div><a href="/finance/vouchers/' + e.voucher.id + '/" class="small">'
                     + '<i class="bi bi-journal-check"></i> ' + escapeHtml(e.voucher.number) + '</a></div>' : ''}</td>
