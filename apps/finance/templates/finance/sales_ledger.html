@@ -81,7 +81,7 @@
         <div class="row g-2">
             <div class="col-md-3">
                 <input type="text" id="searchInput" class="form-control"
-                    placeholder="Search invoice, PI No., customer or seller..." onkeyup="render()">
+                    placeholder="Search invoice, PI No., order (PO) No., LPO, customer or seller..." onkeyup="render()">
             </div>
             <div class="col-md-2">
                 <select id="statusFilter" class="form-select" onchange="render()">
@@ -315,8 +315,9 @@
         pending: 'bg-warning text-dark', posted: 'bg-success', queried: 'bg-danger'
     };
 
-    function visible() {
-        const term = (document.getElementById('searchInput').value || '').toLowerCase();
+    function visible(ignoreFilters) {
+        const term = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+        if (ignoreFilters) return entries.filter(e => searchText(e).includes(term));
         const status = document.getElementById('statusFilter').value;
         const settlement = document.getElementById('settlementFilter').value;
         const month = document.getElementById('monthFilter').value;
@@ -324,15 +325,27 @@
         const payment = document.getElementById('paymentFilter').value;
 
         return entries.filter(e => {
-            const haystack = [e.invoice_number, e.pi_number, e.customer_name, e.sold_by_name, e.methods]
-                .map(v => (v || '').toLowerCase()).join(' ');
-            return haystack.includes(term)
+            return searchText(e).includes(term)
                 && (status ? e.status === status : true)
                 && (settlement ? e.settlement === settlement : true)
                 && (month ? MonthGroup.key(e.sale_date) === month : true)
                 && (branch ? String(e.branch) === branch : true)
                 && (payment ? e.payment_status === payment : true);
         });
+    }
+
+    function searchText(e) {
+        return [e.invoice_number, e.pi_number, e.order_number, e.lp_number,
+                e.customer_name, e.sold_by_name, e.methods]
+            .map(v => String(v || '').toLowerCase()).join(' ');
+    }
+
+    // A search that finds nothing under the filters (the page opens on
+    // Pending) says where the sale is instead of just "No sales found".
+    function showAllFilters() {
+        ['statusFilter', 'settlementFilter', 'monthFilter', 'branchFilter', 'paymentFilter']
+            .forEach(id => { document.getElementById(id).value = ''; });
+        render();
     }
 
     function render() {
@@ -344,7 +357,20 @@
 
         tbody.innerHTML = '';
         if (rows.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="12" class="text-center py-4 text-muted">No sales found</td></tr>';
+            const term = (document.getElementById('searchInput').value || '').trim();
+            const hidden = term ? visible(true) : [];
+            let msg = 'No sales found';
+            if (hidden.length) {
+                const states = [...new Set(hidden.map(e => e.status_display || e.status))].join(', ');
+                msg = `${hidden.length} sale${hidden.length === 1 ? '' : 's'} matching
+                       "<strong>${escapeHtml(term)}</strong>" ${hidden.length === 1 ? 'is' : 'are'}
+                       hidden by the filters above (${escapeHtml(states)}).
+                       <button class="btn btn-sm btn-primary ms-2" onclick="showAllFilters()">Show
+                       ${hidden.length === 1 ? 'it' : 'them'}</button>`;
+            } else if (term) {
+                msg = `Nothing matching "<strong>${escapeHtml(term)}</strong>" has reached Sales Accounting.`;
+            }
+            tbody.innerHTML = `<tr><td colspan="12" class="text-center py-4 text-muted">${msg}</td></tr>`;
             return;
         }
 
@@ -394,7 +420,8 @@
             <td><span class="badge bg-light text-dark border">${escapeHtml(e.invoice_number)}</span>
                 ${e.sale_status && e.sale_status !== 'dispatched' && e.sale_status !== 'approved'
                 ? '<div><small class="text-muted">sale: ' + escapeHtml(e.sale_status) + '</small></div>' : ''}</td>
-            <td>${e.pi_number ? escapeHtml(e.pi_number) : '<span class="text-muted">—</span>'}</td>
+            <td>${e.pi_number ? escapeHtml(e.pi_number) : '<span class="text-muted">—</span>'}
+                ${e.order_number ? '<div><small class="text-muted">PO ' + escapeHtml(e.order_number) + '</small></div>' : ''}</td>
             <td class="fw-medium">${escapeHtml(e.customer_name)}</td>
             <td><small class="text-muted">${escapeHtml(e.sold_by_name || '-')}</small></td>
             <td><span class="badge ${SETTLEMENT_BADGE[e.settlement] || 'bg-secondary'}">

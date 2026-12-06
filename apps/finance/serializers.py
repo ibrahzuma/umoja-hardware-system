@@ -183,6 +183,8 @@ class SalesLedgerEntrySerializer(serializers.ModelSerializer):
     branch_name = serializers.CharField(source='branch.name', read_only=True, default='')
     sold_by_name = serializers.SerializerMethodField()
     pi_number = serializers.SerializerMethodField()
+    order_number = serializers.SerializerMethodField()
+    lp_number = serializers.SerializerMethodField()
     posted_by_name = serializers.CharField(source='posted_by.username', read_only=True, default='')
     balance = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     voucher = serializers.SerializerMethodField()
@@ -214,6 +216,13 @@ class SalesLedgerEntrySerializer(serializers.ModelSerializer):
         """The store keeper's reference (PI No.), read off the linked sale. A
         sale deleted after posting leaves the entry without one."""
         return getattr(obj.sale, 'pi_number', '') or ''
+
+    def get_order_number(self, obj):
+        """The customer's order (PO) number, so the accountant can search by it."""
+        return getattr(obj.sale, 'order_number', '') or ''
+
+    def get_lp_number(self, obj):
+        return getattr(obj.sale, 'lp_number', '') or ''
 
     class Meta:
         model = SalesLedgerEntry
