@@ -39,7 +39,7 @@ from apps.sales.models import Customer
 from . import accounting_reports as reports
 from . import vouchers as engine
 from .accounting_forms import (
-    AccountImportForm, AccountRangeForm, AccountingSettingsForm, AllocationFormSet, AsOfForm,
+    AccountImportForm, AccountRangeForm, BankBookForm, CashBookForm, AccountingSettingsForm, AllocationFormSet, AsOfForm,
     GeneralLedgerFilterForm, PartyFilterForm, StatementFilterForm,
     CancelVoucherForm, CurrencyForm, CustomerRangeForm, DateRangeForm, ExchangeRateForm,
     FinancialYearForm, LedgerAccountFilterForm, LedgerAccountForm, ReverseVoucherForm,
@@ -1448,6 +1448,24 @@ class JournalReportView(_SimpleRegisterReportView):
     title, slug, voucher_type = 'Journal Register', 'journal', 'journal'
 
 
+class CashBookReportView(BaseReportView):
+    title, slug, form_class = 'Cash Book', 'cash_book', CashBookForm
+
+    def build(self, form):
+        start, end = self.dates(form)
+        account = form.cleaned_data.get('account') if form else None
+        return reports.money_book('cash', account=account, start=start, end=end)
+
+
+class BankBookReportView(BaseReportView):
+    title, slug, form_class = 'Bank Book', 'bank_book', BankBookForm
+
+    def build(self, form):
+        start, end = self.dates(form)
+        account = form.cleaned_data.get('account') if form else None
+        return reports.money_book('bank', account=account, start=start, end=end)
+
+
 class VatReportView(BaseReportView):
     title, slug = 'VAT Report', 'vat'
 
@@ -1470,6 +1488,8 @@ REPORT_VIEWS = {
     'contra': ContraReportView,
     'journal': JournalReportView,
     'vat': VatReportView,
+    'cash_book': CashBookReportView,
+    'bank_book': BankBookReportView,
 }
 
 

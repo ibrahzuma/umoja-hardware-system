@@ -537,6 +537,20 @@ class AccountRangeForm(DateRangeForm):
         widget=forms.Select(attrs={'class': 'form-select'}))
 
 
+class CashBookForm(DateRangeForm):
+    account = forms.ModelChoiceField(
+        required=False, label='Cash book', empty_label='All cash books',
+        queryset=LedgerAccount.objects.filter(kind='cash', is_group=False).order_by('code', 'name'),
+        widget=forms.Select(attrs={'class': 'form-select'}))
+
+
+class BankBookForm(DateRangeForm):
+    account = forms.ModelChoiceField(
+        required=False, label='Bank account', empty_label='All bank accounts',
+        queryset=LedgerAccount.objects.filter(kind='bank', is_group=False).order_by('code', 'name'),
+        widget=forms.Select(attrs={'class': 'form-select'}))
+
+
 class CustomerRangeForm(DateRangeForm):
     customer = forms.ModelChoiceField(required=True, queryset=Customer.objects.order_by('name'),
                                       widget=forms.Select(attrs={'class': 'form-select'}))

@@ -1513,7 +1513,7 @@ class AuditTrailTest(LedgerTestCase):
 
 
 class ReportsTest(LedgerTestCase):
-    """The thirteen reports, their print layouts and their exports."""
+    """The fifteen reports, their print layouts and their exports."""
 
     def setUp(self):
         super().setUp()
@@ -1570,6 +1570,31 @@ class ReportsTest(LedgerTestCase):
         self.assertEqual(totals['difference'], Decimal('0'))
         self.assertEqual(totals['debit'], Decimal('1000'))
         self.assertEqual(totals['credit'], Decimal('1000'))
+
+    def test_the_cash_book_and_bank_book(self):
+        # Cash in 500 from a sale, 200 out for rent; the bank holds the 1000 from setUp.
+        self.post('journal', [self.line('debit', self.cash, 500), self.line('credit', self.sales, 500)])
+        self.post('journal', [self.line('debit', self.rent, 200), self.line('credit', self.cash, 200)])
+        cash = accounting_reports.money_book('cash', account=self.cash)
+        section = cash['sections'][0]
+        self.assertEqual((section['opening'], section['receipts'], section['payments'], section['closing']),
+                         (Decimal('0'), Decimal('500'), Decimal('200'), Decimal('300')))
+        self.assertEqual([r['balance'] for r in section['rows']], [Decimal('500'), Decimal('300')])
+        # All books: only cash-kind ledgers in the cash book, only banks in the bank book.
+        every_cash = accounting_reports.money_book('cash')
+        self.assertTrue(all(s['account'].kind == 'cash' for s in every_cash['sections']))
+        bank = accounting_reports.money_book('bank')
+        self.assertEqual([s['account'] for s in bank['sections']], [self.bank_ledger])
+        self.assertEqual(bank['totals']['closing'], Decimal('1000'))
+        # The pages, the filter and the Excel file.
+        self.client.force_login(self.accountant)
+        page = self.client.get(reverse('finance:report_cash_book') + f'?account={self.cash.pk}')
+        self.assertContains(page, 'Main Cash Book')
+        self.assertContains(page, 'Receipts')
+        refused = self.client.get(reverse('finance:report_cash_book') + f'?account={self.bank_ledger.pk}')
+        self.assertIn('account', refused.context['form'].errors)   # a bank is not a cash book
+        xlsx = self.client.get(reverse('finance:report_bank_book') + '?export=xlsx')
+        self.assertIn('spreadsheetml', xlsx['Content-Type'])
 
     def test_the_general_ledger_report_carries_a_running_balance(self):
         data = accounting_reports.general_ledger(account=self.bank_ledger)

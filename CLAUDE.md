@@ -290,9 +290,11 @@ See `DEPLOYMENT.md` for one-time server setup.
     - Open items for allocation are posted as a single `"<target>:<pk>"` token (`voucher:12`,
       `sale:5`), because an open item here may be a till sale or a purchase order as well as an
       invoice. `AllocationForm._split` takes it apart again.
-  - **Thirteen reports** (`accounting_reports.py`, `/finance/accounting/reports/`): General Ledger,
+  - **Fifteen reports** (`accounting_reports.py`, `/finance/accounting/reports/`): General Ledger,
     Trial Balance, Customer/Supplier Statement, Customer/Supplier Outstanding (with 0-30/31-60/
-    61-90/90+ ageing), the six voucher registers, and VAT (output less input). One view class
+    61-90/90+ ageing), the six voucher registers, VAT (output less input), and the Cash Book /
+    Bank Book (`money_book`: every cash-kind or bank-kind ledger, or one, with receipts, payments
+    and a running balance off the same GL rows as the General Ledger). One view class
     (`BaseReportView`) gives every one of them a filter bar, a print layout (`?print=1`), CSV
     (`?export=csv`) and Excel (`?export=xlsx`) off the same figures — so a new report needs only a
     `build()` and a partial under `templates/finance/reports/_<slug>.html`.

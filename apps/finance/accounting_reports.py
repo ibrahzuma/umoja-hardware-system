@@ -1,6 +1,6 @@
 """The accounting reports.
 
-Thirteen reports, every one of them built from posted General Ledger entries,
+Fifteen reports, every one of them built from posted General Ledger entries,
 the invoice register and the allocations against it — nothing stored, nothing
 hard-coded. Each returns a plain dict with `columns` and `export_rows`
 alongside whatever the template needs, which is what lets one view class
@@ -40,6 +40,10 @@ REPORTS = [
     ('contra', 'Contra Register', 'bi-arrow-left-right', 'Cash and bank transfers'),
     ('journal', 'Journal Register', 'bi-journal-bookmark', 'Posted journal vouchers'),
     ('vat', 'VAT Report', 'bi-percent', 'Output VAT against Input VAT'),
+    ('cash_book', 'Cash Book', 'bi-cash-stack',
+     'Cash received and paid, with running balance, per cash book'),
+    ('bank_book', 'Bank Book', 'bi-bank',
+     'Money in and out of the bank, with running balance, per bank account'),
 ]
 REPORT_TITLES = {slug: title for slug, title, _icon, _desc in REPORTS}
 
@@ -112,6 +116,58 @@ def general_ledger(account=None, start=None, end=None):
         export_rows.append(['', '', ledger.code, f"{ledger.name} — closing balance", '', '', closing])
     return {'sections': sections, 'columns': columns, 'export_rows': export_rows,
             'start': start, 'end': end, 'account': account}
+
+
+# ---------------------------------------------------------------------------
+# Cash Book / Bank Book
+# ---------------------------------------------------------------------------
+
+def money_book(kind, account=None, start=None, end=None):
+    """The cash book (kind 'cash') or bank book (kind 'bank'): one section
+    per ledger of that kind — or the one picked — with its opening balance,
+    every receipt (debit) and payment (credit) and the running balance, read
+    off the same posted General Ledger entries as the General Ledger report."""
+    if account is not None:
+        books = [account]
+    else:
+        books = list(LedgerAccount.objects.filter(kind=kind, is_group=False)
+                     .select_related('branch').order_by('code', 'name'))
+    columns = ['Date', 'Voucher', 'Particulars', 'Description', 'Receipts', 'Payments', 'Balance']
+    sections, export_rows = [], []
+    for ledger in books:
+        opening, rows, closing = ledger_statement(ledger, start, end)
+        if not rows and opening == 0 and account is None and not ledger.is_active:
+            continue
+        pis = pi_numbers(r['entry'].voucher_id for r in rows)
+        for row in rows:
+            row['pi'] = pis.get(row['entry'].voucher_id, '')
+        receipts = sum((r['entry'].debit for r in rows), ZERO)
+        payments = sum((r['entry'].credit for r in rows), ZERO)
+        sections.append({'account': ledger, 'opening': opening, 'rows': rows, 'closing': closing,
+                         'receipts': receipts, 'payments': payments})
+        export_rows.append(['', '', ledger.code, f"{ledger.name} — opening balance", '', '', opening])
+        for row in rows:
+            entry = row['entry']
+            export_rows.append([
+                entry.date, entry.voucher_number,
+                ', '.join(str(a) for a in row['related']),
+                f"PI No. {row['pi']} · {entry.description}" if row['pi'] else entry.description,
+                entry.debit, entry.credit, row['balance'],
+            ])
+        export_rows.append(['', '', ledger.code, f"{ledger.name} — closing balance",
+                            receipts, payments, closing])
+    totals = {
+        'opening': sum((s['opening'] for s in sections), ZERO),
+        'receipts': sum((s['receipts'] for s in sections), ZERO),
+        'payments': sum((s['payments'] for s in sections), ZERO),
+        'closing': sum((s['closing'] for s in sections), ZERO),
+    }
+    if len(sections) > 1:
+        export_rows.append(['', '', '', 'All books — total', totals['receipts'], totals['payments'],
+                            totals['closing']])
+    return {'sections': sections, 'columns': columns, 'export_rows': export_rows,
+            'totals': totals, 'start': start, 'end': end, 'account': account,
+            'book_word': 'cash book' if kind == 'cash' else 'bank account'}
 
 
 # ---------------------------------------------------------------------------
