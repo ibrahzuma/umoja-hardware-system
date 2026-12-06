@@ -113,7 +113,7 @@ class SalesItemsReportExportView(_ReportAccess, View):
 
     def get(self, request, *args, **kwargs):
         from openpyxl import Workbook
-        from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+        from openpyxl.styles import Alignment, Border, Font, Side
 
         f = report_filters(request)
         rows = report_rows(f)
@@ -121,11 +121,9 @@ class SalesItemsReportExportView(_ReportAccess, View):
         wb = Workbook()
         ws = wb.active
         ws.title = 'Sales by Item'
-        yellow = PatternFill('solid', fgColor='FFFF00')
         big = Font(size=14)
         ws['A1'], ws['B1'], ws['C1'] = 'PERIOD', f['date_from'].strftime('%d/%m/%Y'), f['date_to'].strftime('%d/%m/%Y')
         for cell in ('A1', 'B1', 'C1'):
-            ws[cell].fill = yellow
             ws[cell].font = big
 
         thin = Side(style='thin', color='000000')
