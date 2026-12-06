@@ -913,3 +913,72 @@ class SalesByItemReportTest(TestCase):
         rep = User.objects.create_user(username='rep', password='pw', role='sales_rep')
         self.client.force_login(rep)
         self.assertEqual(self.client.get(self.URL).status_code, 403)
+
+
+class DeliveryByItemReportTest(TestCase):
+    """Reports -> Delivery by Item: each dispatch round on the day it went out,
+    with what went out that round."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command('create_roles', verbosity=0)
+
+    def setUp(self):
+        from apps.inventory.models import Stock
+        from apps.sales.models import SaleItem
+        self.branch = Branch.objects.create(name='Main Branch')
+        cat = Category.objects.create(name='METAL')
+        self.rod = Product.objects.create(name='NONDO 16MM', category=cat, cost=40000, price=50000)
+        self.stock = Stock.objects.create(product=self.rod, branch=self.branch, quantity=100)
+        self.admin = User.objects.create_user(username='boss', password='pw', role='admin', is_superuser=True)
+        self.client.force_login(self.admin)
+        self.sale = Sale.objects.create(branch=self.branch, customer_name='KOJAS BUILDERS', invoice_number='DD1',
+                                        status='approved', total_amount=500000, order_number='106409',
+                                        pi_number='PI-9')
+        self.item = SaleItem.objects.create(sale=self.sale, product=self.rod, quantity=10,
+                                            price_at_sale=50000, subtotal=500000)
+
+    def _dispatch(self, qty, day):
+        res = self.client.post(f'/api/sales/{self.sale.id}/dispatch_order/',
+                               {'store_keeper': self.admin.id, 'lorry_info': 'TZ 1', 'dispatched_at': day,
+                                'deliveries': [{'item': self.item.id, 'quantity': qty}]},
+                               content_type='application/json')
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_each_round_shows_on_its_own_day(self):
+        self._dispatch(4, '2026-12-02')
+        self._dispatch(6, '2026-12-04')
+        url = '/sales/reports/delivery-by-item/?date_from=2026-12-01&date_to=2026-12-05'
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        rows = [(r['date'].day, r['branch'], r['order_no'], r['pi_no'], r['customer'], r['item'], r['qty'])
+                for r in res.context['rows']]
+        self.assertEqual(rows, [
+            (2, 'Main Branch', '106409', 'PI-9', 'KOJAS BUILDERS', 'NONDO 16MM', 4),
+            (4, 'Main Branch', '106409', 'PI-9', 'KOJAS BUILDERS', 'NONDO 16MM', 6),
+        ])
+        self.assertContains(res, 'Delivery by Item')
+        only_the_2nd = self.client.get(url.replace('2026-12-05', '2026-12-03')).context['rows']
+        self.assertEqual([r['qty'] for r in only_the_2nd], [4])
+
+    def test_excel_export(self):
+        import io
+        from openpyxl import load_workbook
+        self._dispatch(10, '2026-12-03')
+        res = self.client.get('/sales/reports/delivery-by-item/export/?date_from=2026-12-01&date_to=2026-12-05')
+        ws = load_workbook(io.BytesIO(res.content)).active
+        self.assertEqual(ws.title, 'Delivery by Item')
+        self.assertEqual([c.value for c in ws[4]][1:], ['Main Branch', '106409', 'PI-9', 'KOJAS BUILDERS',
+                                                         'NONDO 16MM', 10])
+
+    def test_a_refused_backdate_moves_no_stock(self):
+        keeper = User.objects.create_user(username='keeper', password='pw', role='store_keeper')
+        keeper.groups.add(Group.objects.get(name='Store Keeper'))
+        self.client.force_login(keeper)
+        res = self.client.post(f'/api/sales/{self.sale.id}/dispatch_order/',
+                               {'store_keeper': keeper.id, 'lorry_info': 'TZ 1', 'dispatched_at': '2026-11-01'},
+                               content_type='application/json')
+        self.assertEqual(res.status_code, 403)
+        self.stock.refresh_from_db(); self.item.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 100)
+        self.assertEqual(self.item.delivered_quantity, 0)

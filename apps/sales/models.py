@@ -158,6 +158,28 @@ class SaleItem(models.Model):
     def __str__(self):
         return f"{self.product.name} x {self.quantity}"
 
+class SaleItemDelivery(models.Model):
+    """One dispatch round of one sale line: how many went out, and when.
+
+    `SaleItem.delivered_quantity` is the running total; this keeps each round
+    with its own date, so a part order delivered over several days shows on
+    each day it moved (Reports -> Delivery by Item). Written by dispatch only.
+    """
+    item = models.ForeignKey(SaleItem, on_delete=models.CASCADE, related_name='deliveries')
+    quantity = models.PositiveIntegerField()
+    delivered_at = models.DateTimeField(default=timezone.now, db_index=True)
+    store_keeper = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+                                     blank=True, related_name='+')
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True,
+                                    blank=True, related_name='+')
+
+    class Meta:
+        ordering = ['delivered_at', 'id']
+
+    def __str__(self):
+        return f"{self.item} - {self.quantity} on {self.delivered_at:%Y-%m-%d}"
+
+
 class Transaction(models.Model):
     PAYMENT_METHODS = (
         ('cash', 'Cash'),

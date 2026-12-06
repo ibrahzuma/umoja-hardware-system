@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load humanize %}
 
-{% block title %}Sales by Item{% endblock %}
+{% block title %}{{ report.title }}{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -18,13 +18,12 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2 no-print">
     <div>
-        <h2 class="text-primary fw-bold mb-1"><i class="bi bi-list-ol me-2"></i>Sales by Item</h2>
-        <p class="text-muted mb-0 small">Every item sold in the period — date, order no., PI no., customer
-            and quantity. Cancelled sales are left out.</p>
+        <h2 class="text-primary fw-bold mb-1"><i class="bi {{ report.icon }} me-2"></i>{{ report.title }}</h2>
+        <p class="text-muted mb-0 small">{{ report.subtitle }}</p>
     </div>
     <div class="d-flex gap-2">
         <button class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i> Print</button>
-        <a class="btn btn-success" href="{% url 'sales:sales_items_export' %}?{{ querystring }}">
+        <a class="btn btn-success" href="{% url report.export_url %}?{{ querystring }}">
             <i class="bi bi-file-earmark-excel"></i> Export Excel
         </a>
     </div>
@@ -57,7 +56,7 @@
             </div>
             <div class="col-md-2 d-flex gap-2">
                 <button type="submit" class="btn btn-primary"><i class="bi bi-funnel"></i> Show</button>
-                <a href="{% url 'sales:sales_items_report' %}" class="btn btn-outline-secondary">Reset</a>
+                <a href="{% url report.url %}" class="btn btn-outline-secondary">Reset</a>
             </div>
         </form>
     </div>
@@ -95,7 +94,7 @@
                         <td class="text-end">{{ r.qty|intcomma }}{% if r.unit %} <small class="text-muted">{{ r.unit }}</small>{% endif %}</td>
                     </tr>
                     {% empty %}
-                    <tr><td colspan="7" class="text-center text-muted py-4">No items sold in this period.</td></tr>
+                    <tr><td colspan="7" class="text-center text-muted py-4">{{ report.empty }}</td></tr>
                     {% endfor %}
                 </tbody>
                 {% if rows %}

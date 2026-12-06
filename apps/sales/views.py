@@ -264,6 +264,38 @@ class SaleViewSet(viewsets.ModelViewSet):
             return Response({"error": "Nothing to deliver — enter a quantity for at least one item."},
                             status=status.HTTP_400_BAD_REQUEST)
 
+        # Dispatch date (checked before any stock moves, so a refused
+        # back-date leaves the shelves alone): today unless someone with back-date rights (admin, or
+        # a user an admin has ticked) says otherwise. Staff without the tick
+        # cannot slip a dispatch into an earlier day.
+        from django.utils import timezone as _tz
+        from datetime import date as _date, datetime as _datetime
+        from apps.users.permissions import may_backdate
+        raw_date = request.data.get('dispatched_at')
+        dispatched_at = _tz.now()
+        if raw_date:
+            if not may_backdate(request.user):
+                from rest_framework.response import Response
+                from rest_framework import status
+                return Response({'error': ('You are not allowed to back-date a dispatch. '
+                                           'Ask an admin to tick your "may back-date" flag.')},
+                                status=status.HTTP_403_FORBIDDEN)
+            try:
+                parsed = _datetime.fromisoformat(str(raw_date).replace('Z', '+00:00'))
+                if _tz.is_naive(parsed):
+                    parsed = _tz.make_aware(parsed, _tz.get_current_timezone())
+                dispatched_at = parsed
+            except ValueError:
+                try:
+                    day = _date.fromisoformat(str(raw_date)[:10])
+                    dispatched_at = _tz.make_aware(
+                        _datetime.combine(day, _datetime.min.time()),
+                        _tz.get_current_timezone())
+                except ValueError:
+                    from rest_framework.response import Response
+                    from rest_framework import status
+                    return Response({'error': 'That dispatch date is not a valid date.'},
+                                    status=status.HTTP_400_BAD_REQUEST)
         # 1. Deduct Stock for what is leaving this round. Services are not on any
         #    shelf, so they are skipped — otherwise a sale with a fitting charge
         #    on it could never leave. Checked in full before anything moves, so a
@@ -304,47 +336,21 @@ class SaleViewSet(viewsets.ModelViewSet):
             return Response({"error": errors}, status=status.HTTP_400_BAD_REQUEST)
 
         # Record what went out, then decide if the order is complete.
+        # Each round is kept with its own date, for the Delivery report.
+        from .models import SaleItemDelivery
         for item in items:
             qty = deliver_now[item]
             if qty:
                 item.delivered_quantity = (item.delivered_quantity or 0) + qty
                 item.save(update_fields=['delivered_quantity'])
+                SaleItemDelivery.objects.create(
+                    item=item, quantity=qty, delivered_at=dispatched_at,
+                    store_keeper=store_keeper, recorded_by=request.user)
         fully_delivered = all(i.outstanding_quantity == 0 for i in items)
 
         # 2. Update Sale Status
         sale.status = 'dispatched' if fully_delivered else 'partial'
         sale.store_keeper = store_keeper
-        # Dispatch date: today unless someone with back-date rights (admin, or
-        # a user an admin has ticked) says otherwise. Staff without the tick
-        # cannot slip a dispatch into an earlier day.
-        from django.utils import timezone as _tz
-        from datetime import date as _date, datetime as _datetime
-        from apps.users.permissions import may_backdate
-        raw_date = request.data.get('dispatched_at')
-        dispatched_at = _tz.now()
-        if raw_date:
-            if not may_backdate(request.user):
-                from rest_framework.response import Response
-                from rest_framework import status
-                return Response({'error': ('You are not allowed to back-date a dispatch. '
-                                           'Ask an admin to tick your "may back-date" flag.')},
-                                status=status.HTTP_403_FORBIDDEN)
-            try:
-                parsed = _datetime.fromisoformat(str(raw_date).replace('Z', '+00:00'))
-                if _tz.is_naive(parsed):
-                    parsed = _tz.make_aware(parsed, _tz.get_current_timezone())
-                dispatched_at = parsed
-            except ValueError:
-                try:
-                    day = _date.fromisoformat(str(raw_date)[:10])
-                    dispatched_at = _tz.make_aware(
-                        _datetime.combine(day, _datetime.min.time()),
-                        _tz.get_current_timezone())
-                except ValueError:
-                    from rest_framework.response import Response
-                    from rest_framework import status
-                    return Response({'error': 'That dispatch date is not a valid date.'},
-                                    status=status.HTTP_400_BAD_REQUEST)
         # Keep the earliest dispatch time for a partial order (the first time
         # anything from this sale left the shelf); overwrite only on back-dating.
         if sale.dispatched_at is None or raw_date:
