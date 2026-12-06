@@ -636,6 +636,9 @@ class SaleViewSet(viewsets.ModelViewSet):
         for field in ('pi_number', 'lp_number', 'order_number'):
             if field in data:
                 val = (data.get(field) or '').strip()
+                if field == 'pi_number' and not val:
+                    return Response({"error": "PI No. is required."},
+                                    status=http.HTTP_400_BAD_REQUEST)
                 if field == 'pi_number' and val:
                     clash = (Sale.objects.filter(pi_number__iexact=val)
                              .exclude(pk=sale.pk).first())

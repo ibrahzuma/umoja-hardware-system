@@ -11,6 +11,14 @@ from apps.sales.models import Customer, Quotation, Sale, Transaction
 from apps.users.models import User
 
 
+# PI No. is required on every sale keyed in the browser, and unique.
+_pi_seq = __import__('itertools').count(1)
+
+
+def next_pi():
+    return f'PI-T{next(_pi_seq)}'
+
+
 class PosCustomerCaptureTest(TestCase):
     """At the till the cashier types a name: an existing customer is matched,
     a new one is registered. Both need the API to cooperate."""
@@ -137,7 +145,7 @@ class TillChangesTest(TestCase):
         # (walk-in is cash only); a paid one stays a walk-in.
         customer = None if payment else Customer.objects.get_or_create(name='Till Credit Co')[0].id
         body = {'branch': self.branch.id, 'customer_name': 'Walk-in Customer',
-                'customer': customer, 'salesperson_name': 'Till Rep',
+                'customer': customer, 'salesperson_name': 'Till Rep', 'pi_number': next_pi(),
                 'items': [{'product': p.id, 'quantity': q, **({'price_at_sale': pr} if pr is not None else {})}
                           for p, q, pr in lines]}
         if payment:
@@ -255,7 +263,7 @@ class WalkinNameIsReferenceOnlyTest(TestCase):
 
     def sell(self, **extra):
         # Walk-in is for cash sales only, so these sales are paid in full.
-        body = {'branch': self.branch.id, 'salesperson_name': 'Till Rep',
+        body = {'branch': self.branch.id, 'salesperson_name': 'Till Rep', 'pi_number': next_pi(),
                 'items': [{'product': self.cement.id, 'quantity': 1}],
                 'payment_details': {'amount': '20000', 'method': 'cash'}, **extra}
         return self.client.post('/api/sales/', body, content_type='application/json')
@@ -318,7 +326,7 @@ class ConvertPaymentTest(TestCase):
         customer = None if walk_in else Customer.objects.get_or_create(name='Convert Co')[0]
         body = {'branch': self.branch.id, 'customer': customer and customer.id,
                 'customer_name': customer.name if customer else 'Walk-in Customer',
-                'salesperson_name': 'Till Rep',
+                'salesperson_name': 'Till Rep', 'pi_number': next_pi(),
                 'items': [{'product': self.cement.id, 'quantity': 1}]}
         if paid:
             body['payment_details'] = {'amount': '20000', 'method': 'cash'}
@@ -695,7 +703,7 @@ class SaleListPrintSlipDataTest(TestCase):
     def _make_sale(self, paid=False, pi=''):
         customer = None if paid else Customer.objects.get_or_create(name='Slip Co')[0].id
         body = {'branch': self.branch.id, 'customer_name': 'Walk-in Customer', 'customer': customer,
-                'salesperson_name': 'Till Rep', 'pi_number': pi,
+                'salesperson_name': 'Till Rep', 'pi_number': pi or next_pi(),
                 'items': [{'product': self.cement.id, 'quantity': 1}]}
         if paid:
             body['payment_details'] = {'amount': '20000', 'method': 'cash'}
@@ -815,7 +823,7 @@ class WalkInIsCashOnlyTest(TestCase):
             payment['account'] = self.cash.pk
         return self.client.post('/api/sales/', {
             'branch': self.branch.pk, 'customer': customer,
-            'customer_name': 'Walk-in Customer', 'salesperson_name': 'Asha',
+            'customer_name': 'Walk-in Customer', 'salesperson_name': 'Asha', 'pi_number': next_pi(),
             'items': [{'product': self.cement.pk, 'quantity': 2, 'price_at_sale': 18000}],
             'payment_details': payment,
         }, content_type='application/json')
@@ -982,3 +990,48 @@ class DeliveryByItemReportTest(TestCase):
         self.stock.refresh_from_db(); self.item.refresh_from_db()
         self.assertEqual(self.stock.quantity, 100)
         self.assertEqual(self.item.delivered_quantity, 0)
+
+
+class PiNumberRequiredTest(TestCase):
+    """PI No. is required on every sale keyed in the browser (new sale and the
+    admin's Edit); the Android app, on a token, has no PI box yet."""
+
+    def setUp(self):
+        from apps.inventory.models import Stock
+        self.branch = Branch.objects.create(name='Main Branch')
+        cat = Category.objects.create(name='POWDER')
+        self.cement = Product.objects.create(name='CEMENT', category=cat, cost=15000, price=20000)
+        Stock.objects.create(product=self.cement, branch=self.branch, quantity=50)
+        self.admin = User.objects.create_user(username='boss', password='pw', role='admin', is_superuser=True)
+
+    def body(self, **extra):
+        return {'branch': self.branch.id, 'salesperson_name': 'Till Rep',
+                'items': [{'product': self.cement.id, 'quantity': 1}],
+                'payment_details': {'amount': '20000', 'method': 'cash'}, **extra}
+
+    def test_the_web_refuses_a_sale_without_one(self):
+        self.client.force_login(self.admin)
+        for pi in (None, '', '   '):
+            body = self.body() if pi is None else self.body(pi_number=pi)
+            res = self.client.post('/api/sales/', body, content_type='application/json')
+            self.assertEqual(res.status_code, 400, res.content)
+            self.assertIn('pi_number', res.json())
+        res = self.client.post('/api/sales/', self.body(pi_number=' PI-1 '), content_type='application/json')
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(Sale.objects.get().pi_number, 'PI-1')
+
+    def test_the_android_app_is_let_through(self):
+        from rest_framework.authtoken.models import Token
+        token = Token.objects.create(user=self.admin)
+        res = self.client.post('/api/sales/', self.body(), content_type='application/json',
+                               HTTP_AUTHORIZATION=f'Token {token.key}')
+        self.assertEqual(res.status_code, 201, res.content)
+
+    def test_edit_cannot_blank_it(self):
+        self.client.force_login(self.admin)
+        sale = Sale.objects.create(branch=self.branch, invoice_number='E1', pi_number='PI-5', total_amount=1)
+        res = self.client.post(f'/api/sales/{sale.id}/edit_details/', {'pi_number': ' '},
+                               content_type='application/json')
+        self.assertEqual(res.status_code, 400)
+        sale.refresh_from_db()
+        self.assertEqual(sale.pi_number, 'PI-5')

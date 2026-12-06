@@ -222,8 +222,8 @@
 
                 <div class="row g-2">
                     <div class="col-md-4 mb-3">
-                        <label class="form-label">PI No.</label>
-                        <input type="text" class="form-control" id="edPiNumber" maxlength="50">
+                        <label class="form-label">PI No. <span class="text-danger">*</span></label>
+                        <input type="text" class="form-control" id="edPiNumber" maxlength="50" required>
                         <div class="form-text small">Rejected if already on another invoice.</div>
                     </div>
                     <div class="col-md-4 mb-3">
@@ -956,6 +956,10 @@
 
     async function saveEditDetails() {
         if (!editingSale) return;
+        if (!document.getElementById('edPiNumber').value.trim()) {
+            Swal.fire('PI No.', 'PI No. is required.', 'info');
+            return;
+        }
         const body = {
             customer: document.getElementById('edCustomerSelect').value || null,
             customer_name: document.getElementById('edCustomerName').value.trim(),

@@ -254,9 +254,9 @@
                                    autocomplete="off" placeholder="LP No.">
                         </div>
                         <div class="col-4">
-                            <label class="form-label small text-muted mb-1">PI No.</label>
+                            <label class="form-label small text-muted mb-1">PI No. <span class="text-danger">*</span></label>
                             <input type="text" class="form-control form-control-sm" id="piNumber"
-                                   autocomplete="off" placeholder="Hand written">
+                                   autocomplete="off" placeholder="Required" required>
                         </div>
                         <div class="col-4">
                             <label class="form-label small text-muted mb-1">Order No.</label>
@@ -933,6 +933,13 @@
         } else {
             payAmount = total;
             payMethod = receivedIntoKind();
+        }
+
+        const piBox = document.getElementById('piNumber');
+        if (!(piBox.value || '').trim()) {
+            Swal.fire('PI No.', 'Enter the PI No. before completing the sale.', 'info')
+                .then(() => piBox.focus());
+            return;
         }
 
         const customer = resolveCustomer();

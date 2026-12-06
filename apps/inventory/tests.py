@@ -620,6 +620,10 @@ class VehicleLoadTest(TestCase):
             self.assertEqual(Product.objects.get(name=name).unit_weight, Decimal('25'))
 
 
+# PI No. is required on sales keyed in the browser, and unique.
+_GODOWN_PI = __import__('itertools').count(1)
+
+
 class GodownTest(TestCase):
     """Godowns: stock is counted per godown inside a branch. Mwanza has VOIL
     and Shop 1; selling, dispatching, receiving, adjusting and transferring
@@ -657,7 +661,7 @@ class GodownTest(TestCase):
         from apps.sales.models import Customer
         buyer = Customer.objects.get_or_create(name='Godown Buyer')[0]
         body = {'branch': self.mwanza.id, 'customer': buyer.id, 'customer_name': buyer.name,
-                'salesperson_name': 'Till Rep',
+                'salesperson_name': 'Till Rep', 'pi_number': f'PI-G{next(_GODOWN_PI)}',
                 'items': [{'product': self.cement.id, 'quantity': qty}]}
         if godown is not None:
             body['godown'] = godown.id

@@ -1979,7 +1979,7 @@ class ShopsTest(LedgerTestCase):
     def test_a_seller_cannot_sell_from_another_shop(self):
         self.client.force_login(self.rep)
         res = self.client.post('/api/sales/', {'branch': self.branch.id, 'customer_name': 'X',
-                                               'salesperson_name': 'Till Rep',
+                                               'salesperson_name': 'Till Rep', 'pi_number': 'PI-K1',
                                                'items': []}, content_type='application/json')
         self.assertEqual(res.status_code, 400)
         self.assertIn('Kariakoo', str(res.json()))

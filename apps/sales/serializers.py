@@ -183,8 +183,14 @@ class SaleSerializer(serializers.ModelSerializer):
 
         # PI No. is unique across sales — a repeat is a keying mistake and
         # must be rejected rather than filed twice against the same supplier
-        # bill. Blank is fine (most sales have none).
+        # bill.
         pi = (attrs.get('pi_number') or '').strip()
+        if 'pi_number' in attrs:
+            attrs['pi_number'] = pi
+        # And it is required on every sale keyed in the browser. The Android
+        # app (token login) has no PI No. box yet, so its sales are let through.
+        if self._from_the_web() and not pi and (self.instance is None or 'pi_number' in attrs):
+            raise serializers.ValidationError({'pi_number': 'PI No. is required.'})
         if pi:
             clash = Sale.objects.filter(pi_number__iexact=pi)
             if self.instance:
@@ -242,6 +248,13 @@ class SaleSerializer(serializers.ModelSerializer):
         if problems:
             raise serializers.ValidationError({'items': problems})
         return attrs
+
+    def _from_the_web(self):
+        """True for a request signed in through the browser (session), not
+        the Android app's token."""
+        from rest_framework.authentication import SessionAuthentication
+        request = self.context.get('request')
+        return isinstance(getattr(request, 'successful_authenticator', None), SessionAuthentication)
 
     @staticmethod
     def _walk_in_pays_cash(items, discount, payment):
