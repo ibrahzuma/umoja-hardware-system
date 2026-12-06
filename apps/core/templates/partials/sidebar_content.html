@@ -303,6 +303,7 @@ adding another duplicate will not make two menus spring open at once.
             <li><a href="{% url 'inventory:stock_movement_report' %}?direction=out"><i class="bi bi-box-arrow-up"></i> Goods Out</a></li>
         </ul>
     </li>
+    <li><a href="{% url 'sales:sales_items_report' %}"><i class="bi bi-list-ol"></i> Sales by Item</a></li>
     {% endif %}
 
     <!-- CRM (admin + finance only) -->

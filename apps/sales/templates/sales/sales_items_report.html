@@ -1,0 +1,111 @@
+{% extends 'base.html' %}
+{% load humanize %}
+
+{% block title %}Sales by Item{% endblock %}
+
+{% block extra_css %}
+<style>
+    .period-bar { background: #ffff00; display: inline-flex; gap: 2rem; padding: .35rem .9rem;
+                  font-size: 1.1rem; }
+    #salesItemsTable th, #salesItemsTable td { border: 1px solid #333; }
+    #salesItemsTable thead th { text-transform: uppercase; font-weight: 600; background: #fff; }
+    @media print {
+        .no-print, .sidebar, .topbar, nav { display: none !important; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2 no-print">
+    <div>
+        <h2 class="text-primary fw-bold mb-1"><i class="bi bi-list-ol me-2"></i>Sales by Item</h2>
+        <p class="text-muted mb-0 small">Every item sold in the period — date, order no., PI no., customer
+            and quantity. Cancelled sales are left out.</p>
+    </div>
+    <div class="d-flex gap-2">
+        <button class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i> Print</button>
+        <a class="btn btn-success" href="{% url 'sales:sales_items_export' %}?{{ querystring }}">
+            <i class="bi bi-file-earmark-excel"></i> Export Excel
+        </a>
+    </div>
+</div>
+
+<div class="card shadow-sm mb-3 no-print">
+    <div class="card-body">
+        <form method="get" class="row g-3 align-items-end">
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">From date</label>
+                <input type="date" name="date_from" class="form-control" value="{{ f.date_from|date:'Y-m-d' }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">To date</label>
+                <input type="date" name="date_to" class="form-control" value="{{ f.date_to|date:'Y-m-d' }}">
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small fw-semibold">Branch</label>
+                <select name="branch" class="form-select" {% if f.branch_locked %}disabled{% endif %}>
+                    <option value="">All branches</option>
+                    {% for br in branches %}
+                    <option value="{{ br.id }}" {% if f.branch_id == br.id|stringformat:'s' %}selected{% endif %}>{{ br.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small fw-semibold">Search</label>
+                <input type="text" name="q" class="form-control" value="{{ f.q }}"
+                       placeholder="item, order no., PI no., customer…">
+            </div>
+            <div class="col-md-2 d-flex gap-2">
+                <button type="submit" class="btn btn-primary"><i class="bi bi-funnel"></i> Show</button>
+                <a href="{% url 'sales:sales_items_report' %}" class="btn btn-outline-secondary">Reset</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body">
+        <div class="period-bar mb-3">
+            <span>PERIOD</span>
+            <span>{{ f.date_from|date:"d/m/Y" }}</span>
+            <span>{{ f.date_to|date:"d/m/Y" }}</span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0" id="salesItemsTable" data-no-paginate>
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Order No</th>
+                        <th>PI No</th>
+                        <th>Customer Name</th>
+                        <th>Item</th>
+                        <th class="text-end">Qty</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in rows %}
+                    <tr>
+                        <td>{{ r.date|date:"d/m/Y" }}</td>
+                        <td>{{ r.order_no }}</td>
+                        <td>{{ r.pi_no }}</td>
+                        <td>{{ r.customer }}</td>
+                        <td>{{ r.item }}</td>
+                        <td class="text-end">{{ r.qty|intcomma }}{% if r.unit %} <small class="text-muted">{{ r.unit }}</small>{% endif %}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="6" class="text-center text-muted py-4">No items sold in this period.</td></tr>
+                    {% endfor %}
+                </tbody>
+                {% if rows %}
+                <tfoot>
+                    <tr class="fw-bold">
+                        <td colspan="5" class="text-end">TOTAL ({{ rows|length }} line{{ rows|length|pluralize }})</td>
+                        <td class="text-end">{{ total_qty|intcomma }}</td>
+                    </tr>
+                </tfoot>
+                {% endif %}
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

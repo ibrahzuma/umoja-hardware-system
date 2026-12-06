@@ -835,3 +835,68 @@ class WalkInIsCashOnlyTest(TestCase):
     def test_a_registered_customer_may_buy_on_credit(self):
         self.assertEqual(self.sell(customer=self.customer.pk, method='credit', amount=0).status_code, 201)
         self.assertEqual(self.sell(customer=self.customer.pk, amount=10000).status_code, 201)
+
+
+class SalesByItemReportTest(TestCase):
+    """Reports -> Sales by Item: one row per item sold in the period, in the
+    office's layout (DATE, ORDER NO, PI NO, CUSTOMER NAME, ITEM, QTY)."""
+
+    def setUp(self):
+        import datetime as dt
+        from django.utils import timezone
+        self.branch = Branch.objects.create(name='Main Branch')
+        cat = Category.objects.create(name='POWDER')
+        self.cement = Product.objects.create(name='CEMENT', category=cat, cost=15000, price=20000)
+        self.nails = Product.objects.create(name='NAILS 4"', category=cat, cost=100, price=200)
+        self.admin = User.objects.create_user(username='boss', password='pw', role='admin', is_superuser=True)
+        self.client.force_login(self.admin)
+        acme = Customer.objects.create(name='Acme Builders')
+        tz = timezone.get_current_timezone()
+
+        def sale(day, inv, items, status='pending', **kw):
+            s = Sale.objects.create(branch=self.branch, invoice_number=inv, status=status,
+                                    created_at=timezone.make_aware(dt.datetime(2026, 12, day, 10), tz), **kw)
+            for product, qty in items:
+                s.items.create(product=product, quantity=qty, price_at_sale=product.price,
+                               subtotal=product.price * qty)
+            return s
+        sale(2, 'INV-A', [(self.cement, 10), (self.nails, 3)], customer=acme,
+             order_number='106409', pi_number='PI-1')
+        sale(4, 'INV-B', [(self.cement, 5)], customer_name='Walk-in Customer', pi_number='PI-2')
+        sale(3, 'INV-X', [(self.cement, 99)], status='cancelled', customer=acme)
+        sale(20, 'INV-LATE', [(self.cement, 7)], customer=acme)
+
+    URL = '/sales/reports/sales-by-item/?date_from=2026-12-01&date_to=2026-12-05'
+
+    def test_rows_in_the_period_minus_cancelled(self):
+        res = self.client.get(self.URL)
+        self.assertEqual(res.status_code, 200)
+        rows = res.context['rows']
+        self.assertEqual([(r['order_no'], r['pi_no'], r['customer'], r['item'], r['qty']) for r in rows], [
+            ('106409', 'PI-1', 'Acme Builders', 'CEMENT', 10),
+            ('106409', 'PI-1', 'Acme Builders', 'NAILS 4"', 3),
+            ('', 'PI-2', 'Walk-in Customer', 'CEMENT', 5),
+        ])
+        self.assertEqual(res.context['total_qty'], 18)
+        self.assertContains(res, '01/12/2026')
+        self.assertContains(res, '05/12/2026')
+
+    def test_excel_has_the_period_line_and_the_columns(self):
+        import io
+        from openpyxl import load_workbook
+        res = self.client.get(self.URL.replace('sales-by-item/', 'sales-by-item/export/'))
+        self.assertEqual(res.status_code, 200)
+        ws = load_workbook(io.BytesIO(res.content)).active
+        self.assertEqual([ws['A1'].value, ws['B1'].value, ws['C1'].value], ['PERIOD', '01/12/2026', '05/12/2026'])
+        self.assertEqual([c.value for c in ws[3]], ['DATE', 'ORDER NO', 'PI NO', 'CUSTOMER NAME', 'ITEM', 'QTY'])
+        self.assertEqual([c.value for c in ws[4]][1:], ['106409', 'PI-1', 'Acme Builders', 'CEMENT', 10])
+        self.assertEqual(ws['F7'].value, 18)
+
+    def test_search_narrows_by_pi(self):
+        rows = self.client.get(self.URL + '&q=PI-2').context['rows']
+        self.assertEqual(len(rows), 1)
+
+    def test_people_outside_reports_are_refused(self):
+        rep = User.objects.create_user(username='rep', password='pw', role='sales_rep')
+        self.client.force_login(rep)
+        self.assertEqual(self.client.get(self.URL).status_code, 403)

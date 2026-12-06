@@ -1,6 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from . import views
+from .sales_items_report import SalesItemsReportView, SalesItemsReportExportView
 
 app_name = 'sales'
 
@@ -23,6 +24,8 @@ urlpatterns = [
     path('orders/', views.OrderManagementView.as_view(), name='order_management'),
     path('dispatch/', views.DispatchDashboardView.as_view(), name='dispatch_dashboard'),
     path('vehicles/', views.VehicleManagementView.as_view(), name='vehicle_list'),
+    path('reports/sales-by-item/', SalesItemsReportView.as_view(), name='sales_items_report'),
+    path('reports/sales-by-item/export/', SalesItemsReportExportView.as_view(), name='sales_items_export'),
     path('reports/commissions/', views.CommissionReportView.as_view(), name='commission_report'),
     
     path('quotations/', views.QuotationListView.as_view(), name='quotation_list'),
