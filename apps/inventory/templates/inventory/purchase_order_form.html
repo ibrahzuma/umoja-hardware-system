@@ -45,7 +45,17 @@
                 <form id="itemForm" class="row g-2 align-items-end mb-3">
                     <div class="col-md-4">
                         <label class="form-label">Product</label>
-                        <select class="form-select" id="poProduct" required onchange="updateUnitCost()"></select>
+                        <!-- Type part of the name or SKU and pick from the list, as at the POS. -->
+                        <div class="position-relative">
+                            <div class="input-group">
+                                <span class="input-group-text bg-white"><i class="bi bi-search text-muted"></i></span>
+                                <input type="text" class="form-control" id="poProductSearch" autocomplete="off"
+                                       placeholder="Search product name or SKU…">
+                            </div>
+                            <input type="hidden" id="poProduct">
+                            <div class="list-group position-absolute w-100 shadow" id="poProductResults"
+                                 style="z-index:1050; max-height:320px; overflow-y:auto;" hidden></div>
+                        </div>
                     </div>
                     <div class="col-md-2">
                         <label class="form-label">Qty</label>
@@ -145,11 +155,7 @@
             products = await prodRes.json();
             populateSelect('poSupplier', suppliers);
             populateSelect('poBranch', branches);
-            const prodSelect = document.getElementById('poProduct');
-            prodSelect.innerHTML = '<option value="">Select Product...</option>';
-            products.forEach(p => {
-                prodSelect.innerHTML += `<option value="${p.id}" data-cost="${p.cost}" data-unit="${p.unit || ''}">${p.name}</option>`;
-            });
+
         } catch (e) { console.error(e); }
     }
 
@@ -205,21 +211,89 @@
     // A product's measuring unit -> the same unit in this form's list.
     const PRODUCT_UNIT_TO_LINE = { nos: 'nos', kgs: 'kg', pcs: 'pcs', boxes: 'box', tons: 'ton', bags: 'bag' };
 
+    // --- Product search (type, then pick) -------------------------------
+    let pickedProduct = null;
+    let resultIndex = -1;
+    const escHtml = v => String(v == null ? '' : v).replace(/[&<>"']/g,
+        c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+    function productMatches(term) {
+        term = term.trim().toLowerCase();
+        if (!term) return products.slice(0, 50);
+        const words = term.split(/\s+/);
+        return products.filter(p => {
+            const hay = ((p.name || '') + ' ' + (p.sku || '')).toLowerCase();
+            return words.every(w => hay.includes(w));
+        }).slice(0, 50);
+    }
+
+    function showProductResults() {
+        const box = document.getElementById('poProductResults');
+        const hits = productMatches(document.getElementById('poProductSearch').value);
+        resultIndex = hits.length ? 0 : -1;
+        box.innerHTML = hits.length ? hits.map((p, i) => `
+            <button type="button" class="list-group-item list-group-item-action py-2${i === 0 ? ' active' : ''}"
+                    data-id="${p.id}" onmousedown="event.preventDefault(); pickProduct(${p.id})">
+                <div class="fw-semibold">${escHtml(p.name)}</div>
+                <small class="${i === 0 ? '' : 'text-muted'}">${escHtml(p.sku || '')}${p.cost ? ' &middot; cost ' + fmt(p.cost) : ''}</small>
+            </button>`).join('')
+            : '<div class="list-group-item text-muted small">No product matches that.</div>';
+        box.hidden = false;
+    }
+
+    function highlightResult(step) {
+        const items = [...document.querySelectorAll('#poProductResults [data-id]')];
+        if (!items.length) return;
+        resultIndex = (resultIndex + step + items.length) % items.length;
+        items.forEach((el, i) => el.classList.toggle('active', i === resultIndex));
+        items[resultIndex].scrollIntoView({ block: 'nearest' });
+    }
+
+    function pickProduct(id) {
+        const p = products.find(x => x.id === id);
+        if (!p) return;
+        pickedProduct = p;
+        document.getElementById('poProduct').value = p.id;
+        document.getElementById('poProductSearch').value = p.name;
+        document.getElementById('poProductResults').hidden = true;
+        updateUnitCost();
+        document.getElementById('poQty').focus();
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const input = document.getElementById('poProductSearch');
+        input.addEventListener('input', () => {
+            // Typing again un-picks: the line must name a product from the list.
+            pickedProduct = null;
+            document.getElementById('poProduct').value = '';
+            showProductResults();
+        });
+        input.addEventListener('focus', showProductResults);
+        input.addEventListener('blur', () => { document.getElementById('poProductResults').hidden = true; });
+        input.addEventListener('keydown', e => {
+            const box = document.getElementById('poProductResults');
+            if (e.key === 'ArrowDown') { e.preventDefault(); if (box.hidden) showProductResults(); else highlightResult(1); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); highlightResult(-1); }
+            else if (e.key === 'Enter') {
+                const items = box.querySelectorAll('[data-id]');
+                if (!box.hidden && items[resultIndex]) { e.preventDefault(); pickProduct(Number(items[resultIndex].dataset.id)); }
+            } else if (e.key === 'Escape') { box.hidden = true; }
+        });
+    });
+
     function updateUnitCost() {
-        const select = document.getElementById('poProduct');
-        const opt = select.options[select.selectedIndex];
-        const cost = opt.dataset.cost;
-        if (cost) document.getElementById('poCost').value = cost;
+        const p = pickedProduct;
+        if (!p) return;
+        if (p.cost) document.getElementById('poCost').value = p.cost;
         // Start the line in the product's own unit; it can still be changed.
-        const unit = PRODUCT_UNIT_TO_LINE[opt.dataset.unit];
+        const unit = PRODUCT_UNIT_TO_LINE[p.unit];
         if (unit) document.getElementById('poUnit').value = unit;
     }
 
     function addItem(e) {
         e.preventDefault();
-        const sel = document.getElementById('poProduct');
-        const productId = sel.value;
-        const productName = sel.options[sel.selectedIndex].text;
+        const productId = pickedProduct ? String(pickedProduct.id) : '';
+        const productName = pickedProduct ? pickedProduct.name : '';
         const quantity = parseInt(document.getElementById('poQty').value, 10);
         const unitSel = document.getElementById('poUnit');
         const unit = unitSel.value;
@@ -232,7 +306,9 @@
         lineItems.push({ product: productId, product_name: productName, quantity, unit, unit_label: unitLabel, unit_cost: unitCost });
         renderItems();
         document.getElementById('itemForm').reset();
-        document.getElementById('poProduct').focus();
+        pickedProduct = null;
+        document.getElementById('poProduct').value = '';
+        document.getElementById('poProductSearch').focus();
     }
 
     function removeItem(idx) {
