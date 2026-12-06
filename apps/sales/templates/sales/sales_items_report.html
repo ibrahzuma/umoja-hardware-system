@@ -75,6 +75,7 @@
                 <thead>
                     <tr>
                         <th>Date</th>
+                        <th>Branch</th>
                         <th>Order No</th>
                         <th>PI No</th>
                         <th>Customer Name</th>
@@ -86,6 +87,7 @@
                     {% for r in rows %}
                     <tr>
                         <td>{{ r.date|date:"d/m/Y" }}</td>
+                        <td>{{ r.branch }}</td>
                         <td>{{ r.order_no }}</td>
                         <td>{{ r.pi_no }}</td>
                         <td>{{ r.customer }}</td>
@@ -93,19 +95,36 @@
                         <td class="text-end">{{ r.qty|intcomma }}{% if r.unit %} <small class="text-muted">{{ r.unit }}</small>{% endif %}</td>
                     </tr>
                     {% empty %}
-                    <tr><td colspan="6" class="text-center text-muted py-4">No items sold in this period.</td></tr>
+                    <tr><td colspan="7" class="text-center text-muted py-4">No items sold in this period.</td></tr>
                     {% endfor %}
                 </tbody>
                 {% if rows %}
                 <tfoot>
                     <tr class="fw-bold">
-                        <td colspan="5" class="text-end">TOTAL ({{ rows|length }} line{{ rows|length|pluralize }})</td>
+                        <td colspan="6" class="text-end">TOTAL for the period ({{ line_count|intcomma }} line{{ line_count|pluralize }})</td>
                         <td class="text-end">{{ total_qty|intcomma }}</td>
                     </tr>
                 </tfoot>
                 {% endif %}
             </table>
         </div>
+        {% if page_obj.has_other_pages %}
+        <div class="d-flex justify-content-between align-items-center mt-3 no-print flex-wrap gap-2">
+            <small class="text-muted">Showing {{ page_obj.start_index|intcomma }}–{{ page_obj.end_index|intcomma }}
+                of {{ line_count|intcomma }} lines, 100 per page. Export Excel for all of them.</small>
+            <nav><ul class="pagination pagination-sm mb-0">
+                {% if page_obj.has_previous %}
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page=1">&laquo; First</a></li>
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page={{ page_obj.previous_page_number }}">Previous</a></li>
+                {% endif %}
+                <li class="page-item disabled"><span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span></li>
+                {% if page_obj.has_next %}
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page={{ page_obj.next_page_number }}">Next</a></li>
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page={{ page_obj.paginator.num_pages }}">Last &raquo;</a></li>
+                {% endif %}
+            </ul></nav>
+        </div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

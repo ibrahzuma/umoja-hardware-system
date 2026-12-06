@@ -888,9 +888,22 @@ class SalesByItemReportTest(TestCase):
         self.assertEqual(res.status_code, 200)
         ws = load_workbook(io.BytesIO(res.content)).active
         self.assertEqual([ws['A1'].value, ws['B1'].value, ws['C1'].value], ['PERIOD', '01/12/2026', '05/12/2026'])
-        self.assertEqual([c.value for c in ws[3]], ['DATE', 'ORDER NO', 'PI NO', 'CUSTOMER NAME', 'ITEM', 'QTY'])
-        self.assertEqual([c.value for c in ws[4]][1:], ['106409', 'PI-1', 'Acme Builders', 'CEMENT', 10])
-        self.assertEqual(ws['F7'].value, 18)
+        self.assertEqual([c.value for c in ws[3]],
+                         ['DATE', 'BRANCH', 'ORDER NO', 'PI NO', 'CUSTOMER NAME', 'ITEM', 'QTY'])
+        self.assertEqual([c.value for c in ws[4]][1:], ['Main Branch', '106409', 'PI-1', 'Acme Builders', 'CEMENT', 10])
+        self.assertEqual(ws['G7'].value, 18)
+
+    def test_a_hundred_lines_a_page_and_the_total_covers_them_all(self):
+        from apps.sales.sales_items_report import SalesItemsReportView
+        sale = Sale.objects.get(invoice_number='INV-B')
+        for _ in range(SalesItemsReportView.paginate_by):
+            sale.items.create(product=self.nails, quantity=1, price_at_sale=200, subtotal=200)
+        res = self.client.get(self.URL)
+        self.assertEqual(len(res.context['rows']), 100)
+        self.assertEqual(res.context['line_count'], 103)
+        self.assertEqual(res.context['total_qty'], 118)
+        self.assertContains(res, 'Main Branch')
+        self.assertEqual(len(self.client.get(self.URL + '&page=2').context['rows']), 3)
 
     def test_search_narrows_by_pi(self):
         rows = self.client.get(self.URL + '&q=PI-2').context['rows']

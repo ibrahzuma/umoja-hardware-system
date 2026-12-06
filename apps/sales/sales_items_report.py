@@ -49,7 +49,7 @@ def report_rows(filters):
     start = timezone.make_aware(datetime.combine(filters['date_from'], time.min), tz)
     end = timezone.make_aware(datetime.combine(filters['date_to'], time.max), tz)
     items = (SaleItem.objects
-             .select_related('sale', 'sale__customer', 'product')
+             .select_related('sale', 'sale__customer', 'sale__branch', 'product')
              .filter(sale__created_at__gte=start, sale__created_at__lte=end)
              .exclude(sale__status='cancelled'))
     if filters['branch_id']:
@@ -67,6 +67,7 @@ def report_rows(filters):
         sale = it.sale
         rows.append({
             'date': timezone.localtime(sale.created_at, tz).date(),
+            'branch': sale.branch.name if sale.branch_id else '',
             'order_no': sale.order_number or '',
             'pi_no': sale.pi_number or '',
             'invoice': sale.invoice_number,
@@ -86,12 +87,15 @@ class _ReportAccess(LoginRequiredMixin, UserPassesTestMixin):
 
 class SalesItemsReportView(_ReportAccess, TemplateView):
     template_name = 'sales/sales_items_report.html'
+    paginate_by = 100
 
     def get_context_data(self, **kwargs):
         from urllib.parse import urlencode
+        from django.core.paginator import Paginator
         ctx = super().get_context_data(**kwargs)
         f = report_filters(self.request)
         rows = report_rows(f)
+        page = Paginator(rows, self.paginate_by).get_page(self.request.GET.get('page'))
         query = {'date_from': f['date_from'].isoformat(), 'date_to': f['date_to'].isoformat()}
         if f['branch_id']:
             query['branch'] = f['branch_id']
@@ -99,7 +103,9 @@ class SalesItemsReportView(_ReportAccess, TemplateView):
             query['q'] = f['q']
         ctx.update({
             'title': 'Sales by Item',
-            'rows': rows,
+            'rows': page.object_list,
+            'page_obj': page,
+            'line_count': len(rows),
             'total_qty': sum(r['qty'] for r in rows),
             'f': f,
             'branches': Branch.objects.order_by('name'),
@@ -128,7 +134,7 @@ class SalesItemsReportExportView(_ReportAccess, View):
 
         thin = Side(style='thin', color='000000')
         box = Border(left=thin, right=thin, top=thin, bottom=thin)
-        headers = ['DATE', 'ORDER NO', 'PI NO', 'CUSTOMER NAME', 'ITEM', 'QTY']
+        headers = ['DATE', 'BRANCH', 'ORDER NO', 'PI NO', 'CUSTOMER NAME', 'ITEM', 'QTY']
         for col, text in enumerate(headers, start=1):
             c = ws.cell(row=3, column=col, value=text)
             c.font = big
@@ -136,7 +142,7 @@ class SalesItemsReportExportView(_ReportAccess, View):
         r = 3
         for row in rows:
             r += 1
-            values = [row['date'], row['order_no'], row['pi_no'], row['customer'], row['item'], row['qty']]
+            values = [row['date'], row['branch'], row['order_no'], row['pi_no'], row['customer'], row['item'], row['qty']]
             for col, v in enumerate(values, start=1):
                 c = ws.cell(row=r, column=col, value=v)
                 c.border = box
@@ -144,11 +150,11 @@ class SalesItemsReportExportView(_ReportAccess, View):
                     c.number_format = 'DD/MM/YYYY'
                     c.alignment = Alignment(horizontal='left')
         r += 1
-        ws.cell(row=r, column=5, value='TOTAL').font = Font(bold=True)
-        total = ws.cell(row=r, column=6, value=sum(x['qty'] for x in rows))
+        ws.cell(row=r, column=6, value='TOTAL').font = Font(bold=True)
+        total = ws.cell(row=r, column=7, value=sum(x['qty'] for x in rows))
         total.font = Font(bold=True)
 
-        for col, width in zip('ABCDEF', (14, 16, 14, 34, 40, 10)):
+        for col, width in zip('ABCDEFG', (14, 20, 16, 14, 34, 40, 10)):
             ws.column_dimensions[col].width = width
         ws.freeze_panes = 'A4'
 
