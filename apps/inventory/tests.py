@@ -932,3 +932,70 @@ class AwaitingArrivalOnTheDashboardTest(DeliveryFlowTestCase):
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'Stock still waiting for arrival')
         self.assertContains(page, 'Iron Sheets')
+
+
+class StockSummaryReportTest(TestCase):
+    """Reports -> Stock Summary: opening, in, out and closing per item, out
+    counted by deliveries or by sales, and the columns always add up."""
+
+    def setUp(self):
+        import datetime as dt
+        from django.utils import timezone
+        from apps.inventory.models import StockAdjustment
+        from apps.sales.models import Sale, SaleItem, SaleItemDelivery
+        tz = timezone.get_current_timezone()
+        at = lambda m, d: timezone.make_aware(dt.datetime(2026, m, d, 10), tz)
+        self.branch = Branch.objects.create(name='Main Branch')
+        cat = Category.objects.create(name='POWDER')
+        self.cement = Product.objects.create(name='CEMENT', category=cat, cost=15000, price=20000)
+        Product.objects.create(name='IDLE THING', category=cat, cost=1, price=2)   # never held, never moved
+        Stock.objects.create(product=self.cement, branch=self.branch, quantity=70)
+        adj = StockAdjustment.objects.create(product=self.cement, branch=self.branch,
+                                             adjustment_type='addition', quantity=20, reason='found')
+        StockAdjustment.objects.filter(pk=adj.pk).update(created_at=at(12, 3))
+        Stock.objects.filter(product=self.cement).update(quantity=70)     # whatever a signal did
+        a = Sale.objects.create(branch=self.branch, invoice_number='A', status='dispatched',
+                                total_amount=1, created_at=at(11, 27))
+        b = Sale.objects.create(branch=self.branch, invoice_number='B', status='partial',
+                                total_amount=1, created_at=at(12, 1))
+        ia = SaleItem.objects.create(sale=a, product=self.cement, quantity=30, delivered_quantity=30,
+                                     price_at_sale=1, subtotal=30)
+        ib = SaleItem.objects.create(sale=b, product=self.cement, quantity=25, delivered_quantity=15,
+                                     price_at_sale=1, subtotal=25)
+        SaleItemDelivery.objects.create(item=ia, quantity=30, delivered_at=at(11, 28))
+        SaleItemDelivery.objects.create(item=ib, quantity=10, delivered_at=at(12, 2))
+        SaleItemDelivery.objects.create(item=ib, quantity=5, delivered_at=at(12, 10))
+        self.admin = User.objects.create_superuser(username='boss', password='pw')
+        self.client.force_login(self.admin)
+
+    URL = '/inventory/reports/stock-summary/?date_from=2026-12-01&date_to=2026-12-05'
+
+    def row(self, basis):
+        rows = self.client.get(self.URL + '&basis=' + basis).context['rows']
+        self.assertEqual([r['item'] for r in rows], ['CEMENT'])
+        r = rows[0]
+        return r['opening'], r['in'], r['out'], r['closing']
+
+    def test_by_deliveries(self):
+        # 95 before records -> 65 after Nov 28; +20 on Dec 3, -10 on Dec 2; -5 on Dec 10 lands on 70.
+        self.assertEqual(self.row('deliveries'), (65, 20, 10, 75))
+
+    def test_by_sales(self):
+        # Sold, delivered or not: 25 on Dec 1. Anchored on 70 on hand less 10 still to deliver.
+        self.assertEqual(self.row('sales'), (65, 20, 25, 60))
+
+    def test_a_period_past_the_last_movement_closes_on_the_shelf(self):
+        rows = self.client.get('/inventory/reports/stock-summary/?date_from=2026-12-01'
+                               '&date_to=2026-12-31&basis=deliveries').context['rows']
+        self.assertEqual(rows[0]['closing'], 70)
+
+    def test_excel_layout(self):
+        import io
+        from openpyxl import load_workbook
+        res = self.client.get(self.URL.replace('stock-summary/', 'stock-summary/export/') + '&basis=sales')
+        ws = load_workbook(io.BytesIO(res.content)).active
+        self.assertEqual(ws['A1'].value, 'STOCK SUMMARY REPORT')
+        self.assertEqual([ws['A2'].value, ws['C2'].value, ws['D2'].value], ['PERIOD', '01/12/2026', '05/12/2026'])
+        self.assertEqual([ws['A4'].value, ws['A5'].value], [' - ALL BRANCHES', ' - SALES'])
+        self.assertEqual([c.value for c in ws[6]], ['ITEM NAME', 'OPENING BALANCE', 'IN', 'OUT', 'CLOSING BALANCE'])
+        self.assertEqual([c.value for c in ws[7]], ['CEMENT', 65, 20, 25, 60])

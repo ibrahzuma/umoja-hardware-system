@@ -1,0 +1,144 @@
+{% extends 'base.html' %}
+{% load humanize %}
+
+{% block title %}Stock Summary{% endblock %}
+
+{% block extra_css %}
+<style>
+    .summary-head { font-size: 1.05rem; }
+    .summary-head td { padding: .1rem .9rem .1rem 0; }
+    #stockSummaryTable th, #stockSummaryTable td { border: 1px solid #333; }
+    #stockSummaryTable thead th { text-transform: uppercase; font-weight: 600; background: #fff; }
+    @media print { .no-print, .sidebar, .topbar, nav { display: none !important; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2 no-print">
+    <div>
+        <h2 class="text-primary fw-bold mb-1"><i class="bi bi-clipboard-data me-2"></i>Stock Summary</h2>
+        <p class="text-muted mb-0 small">Per item: what was held at the start of the period, what came in,
+            what went out and what was left. Out is counted by deliveries (goods that left the shelf) or
+            by sales (goods sold, delivered or not).</p>
+    </div>
+    <div class="d-flex gap-2">
+        <button class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i> Print</button>
+        <a class="btn btn-success" href="{% url 'inventory:stock_summary_export' %}?{{ querystring }}">
+            <i class="bi bi-file-earmark-excel"></i> Export Excel
+        </a>
+    </div>
+</div>
+
+<div class="card shadow-sm mb-3 no-print">
+    <div class="card-body">
+        <form method="get" class="row g-3 align-items-end">
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">From date</label>
+                <input type="date" name="date_from" class="form-control" value="{{ f.date_from|date:'Y-m-d' }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">To date</label>
+                <input type="date" name="date_to" class="form-control" value="{{ f.date_to|date:'Y-m-d' }}">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">Branch</label>
+                <select name="branch" class="form-select" {% if f.branch_locked %}disabled{% endif %}>
+                    <option value="">All branches</option>
+                    {% for br in branches %}
+                    <option value="{{ br.id }}" {% if f.branch_id == br.id|stringformat:'s' %}selected{% endif %}>{{ br.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">Based on</label>
+                <select name="basis" class="form-select">
+                    {% for value, label in bases %}
+                    <option value="{{ value }}" {% if f.basis == value %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">Category</label>
+                <select name="category" class="form-select">
+                    <option value="">All categories</option>
+                    {% for c in categories %}
+                    <option value="{{ c.id }}" {% if f.category_id == c.id|stringformat:'s' %}selected{% endif %}>{{ c.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">Search item</label>
+                <input type="text" name="q" class="form-control" value="{{ f.q }}" placeholder="name or SKU…">
+            </div>
+            <div class="col-12 d-flex gap-2">
+                <button type="submit" class="btn btn-primary"><i class="bi bi-funnel"></i> Show</button>
+                <a href="{% url 'inventory:stock_summary' %}" class="btn btn-outline-secondary">Reset</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body">
+        <h5 class="fw-bold mb-2">STOCK SUMMARY REPORT</h5>
+        <table class="summary-head mb-3">
+            <tr><td>PERIOD</td><td>{{ f.date_from|date:"d/m/Y" }}</td><td>{{ f.date_to|date:"d/m/Y" }}</td></tr>
+            <tr><td>BASED ON</td><td colspan="2">{{ branch_label|upper }} &middot; {{ basis_label|upper }}</td></tr>
+        </table>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0" id="stockSummaryTable" data-no-paginate>
+                <thead>
+                    <tr>
+                        <th>Item Name</th>
+                        <th class="text-end">Opening Balance</th>
+                        <th class="text-end">In</th>
+                        <th class="text-end">Out</th>
+                        <th class="text-end">Closing Balance</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in rows %}
+                    <tr>
+                        <td>{{ r.item }}{% if r.unit %} <small class="text-muted">({{ r.unit }})</small>{% endif %}</td>
+                        <td class="text-end">{{ r.opening|intcomma }}</td>
+                        <td class="text-end">{{ r.in|intcomma }}</td>
+                        <td class="text-end">{{ r.out|intcomma }}</td>
+                        <td class="text-end fw-semibold {% if r.closing < 0 %}text-danger{% endif %}">{{ r.closing|intcomma }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="5" class="text-center text-muted py-4">No stock held or moved for these filters.</td></tr>
+                    {% endfor %}
+                </tbody>
+                {% if rows %}
+                <tfoot>
+                    <tr class="fw-bold">
+                        <td class="text-end">TOTAL ({{ line_count|intcomma }} item{{ line_count|pluralize }})</td>
+                        <td class="text-end">{{ totals.opening|intcomma }}</td>
+                        <td class="text-end">{{ totals.in|intcomma }}</td>
+                        <td class="text-end">{{ totals.out|intcomma }}</td>
+                        <td class="text-end">{{ totals.closing|intcomma }}</td>
+                    </tr>
+                </tfoot>
+                {% endif %}
+            </table>
+        </div>
+        {% if page_obj.has_other_pages %}
+        <div class="d-flex justify-content-between align-items-center mt-3 no-print flex-wrap gap-2">
+            <small class="text-muted">Showing {{ page_obj.start_index|intcomma }}–{{ page_obj.end_index|intcomma }}
+                of {{ line_count|intcomma }} items, 100 per page. Export Excel for all of them.</small>
+            <nav><ul class="pagination pagination-sm mb-0">
+                {% if page_obj.has_previous %}
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page=1">&laquo; First</a></li>
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page={{ page_obj.previous_page_number }}">Previous</a></li>
+                {% endif %}
+                <li class="page-item disabled"><span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span></li>
+                {% if page_obj.has_next %}
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page={{ page_obj.next_page_number }}">Next</a></li>
+                <li class="page-item"><a class="page-link" href="?{{ querystring }}&page={{ page_obj.paginator.num_pages }}">Last &raquo;</a></li>
+                {% endif %}
+            </ul></nav>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
