@@ -248,6 +248,32 @@
     let pendingNotes = [], dispatchedNotes = [];
     let currentTab = (location.hash === '#dispatched') ? 'dispatched' : 'pending';
 
+    // A sale picked in the top-bar search is shown here on the board — on the
+    // tab it is in — rather than taking you off to Sales History, where it
+    // cannot be dispatched. Anything else (a product, a customer) opens as usual.
+    window.onGlobalSearchPick = function (hit) {
+        if (hit.type !== 'sale') return false;
+        const inv = String(hit.label || '').trim();
+        const match = o => String(o.invoice_number) === inv;
+        const tab = pendingNotes.some(match) ? 'pending' : (dispatchedNotes.some(match) ? 'dispatched' : null);
+        if (!tab) {
+            Swal.fire('Not on the board',
+                `Invoice ${inv} is not waiting for dispatch or dispatched — it may still be pending approval, or cancelled.`,
+                'info');
+            return true;
+        }
+        document.getElementById('dnSearch').value = inv;
+        document.getElementById('globalSearchInput').value = '';
+        showTab(tab);
+        document.getElementById('ordersTableBody').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return true;
+    };
+    // Arriving with ?q= (a link from elsewhere): search the board for it.
+    (function () {
+        const q = new URLSearchParams(location.search).get('q');
+        if (q) document.addEventListener('DOMContentLoaded', () => { document.getElementById('dnSearch').value = q; });
+    })();
+
     function showTab(tab) {
         currentTab = tab;
         history.replaceState(null, '', tab === 'dispatched' ? '#dispatched' : location.pathname);

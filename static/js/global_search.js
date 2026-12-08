@@ -3,6 +3,10 @@
  * Shows a dropdown of hits grouped by type. Keyboard: Down/Up walks the hits,
  * Enter opens the highlighted one (or the first), Escape closes. Clicking
  * anywhere outside closes.
+ *
+ * A page may take a hit itself instead of leaving: if it defines
+ * `window.onGlobalSearchPick(hit)` and that returns true, the page has shown
+ * the hit (the Dispatch Board shows a picked sale on the board).
  */
 (function () {
     const input = document.getElementById('globalSearchInput');
@@ -69,6 +73,29 @@
         highlight(0);
     }
 
+    function pick(index) {
+        const hit = hits[index];
+        if (!hit) return;
+        if (typeof window.onGlobalSearchPick === 'function') {
+            try {
+                if (window.onGlobalSearchPick(hit) === true) { hide(); return; }
+            } catch (e) { console.error(e); }
+        }
+        window.location.href = hit.url;
+    }
+
+    // Open a hit on press, before anything else on the page can take the
+    // click or the input's blur can close the list under the pointer.
+    dropdown.addEventListener('mousedown', (e) => {
+        const node = e.target.closest('.search-hit');
+        if (!node || e.button !== 0) return;
+        e.preventDefault();
+        pick(Number(node.dataset.index));
+    });
+    dropdown.addEventListener('click', (e) => {
+        if (e.target.closest('.search-hit') && e.button === 0 && !e.ctrlKey && !e.metaKey) e.preventDefault();
+    });
+
     function escape(s) {
         return String(s).replace(/[&<>"']/g, c => (
             { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -115,7 +142,7 @@
         else if (e.key === 'Enter') {
             const nodes = dropdown.querySelectorAll('.search-hit');
             const node = nodes[active] || nodes[0];
-            if (node) { e.preventDefault(); window.location.href = node.href; }
+            if (node) { e.preventDefault(); pick(Number(node.dataset.index)); }
         } else if (e.key === 'Escape') { hide(); }
     });
 
