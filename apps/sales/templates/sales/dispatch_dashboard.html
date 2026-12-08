@@ -51,6 +51,24 @@
     <!-- Orders Table -->
     <div class="col-lg-8">
         <div class="card shadow-sm h-100">
+            <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <ul class="nav nav-pills" id="dnTabs">
+                    <li class="nav-item">
+                        <button class="nav-link active" data-tab="pending" onclick="showTab('pending')">
+                            <i class="bi bi-hourglass-split"></i> Pending delivery notes
+                            <span class="badge bg-light text-dark ms-1" id="tabCountPending">0</span>
+                        </button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link" data-tab="dispatched" onclick="showTab('dispatched')">
+                            <i class="bi bi-truck"></i> Dispatched delivery notes
+                            <span class="badge bg-light text-dark ms-1" id="tabCountDispatched">0</span>
+                        </button>
+                    </li>
+                </ul>
+                <input type="search" class="form-control form-control-sm" id="dnSearch" style="max-width:240px"
+                       placeholder="Search invoice, PI no., customer…" autocomplete="off" oninput="renderCurrent()">
+            </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
                     <table class="table table-hover align-middle mb-0">
@@ -62,7 +80,7 @@
                                 <th>Seller</th>
                                 <th>Amount</th>
                                 <th>Status</th>
-                                <th>Approved At</th>
+                                <th id="dateHeader">Approved At</th>
                                 <th class="text-end pe-4">Actions</th>
                             </tr>
                         </thead>
@@ -205,6 +223,12 @@
             // Ready for dispatch: approved OR partly delivered (still owes items).
             const approved = orders.filter(o => o.status === 'approved' || o.status === 'partial');
             const dispatched = orders.filter(o => o.status === 'dispatched');
+            // The two tabs. A partly delivered order is in both: it still owes
+            // goods, and a delivery note went out for what has left already.
+            pendingNotes = approved;
+            dispatchedNotes = orders.filter(o => o.status === 'dispatched' || o.status === 'partial');
+            document.getElementById('tabCountPending').innerText = pendingNotes.length;
+            document.getElementById('tabCountDispatched').innerText = dispatchedNotes.length;
 
             // Update Counts
             document.getElementById('countApproved').innerText = approved.length;
@@ -214,27 +238,47 @@
                 return new Date(stamp).toDateString() === today;
             }).length;
 
-            renderTable([...approved, ...dispatched]);
+            renderCurrent();
         } catch (e) {
             console.error(e);
             document.getElementById('ordersTableBody').innerHTML = `<tr><td colspan="8" class="text-center text-danger py-4">Failed to load orders</td></tr>`;
         }
     }
 
+    let pendingNotes = [], dispatchedNotes = [];
+    let currentTab = (location.hash === '#dispatched') ? 'dispatched' : 'pending';
+
+    function showTab(tab) {
+        currentTab = tab;
+        history.replaceState(null, '', tab === 'dispatched' ? '#dispatched' : location.pathname);
+        renderCurrent();
+    }
+
+    function renderCurrent() {
+        document.querySelectorAll('#dnTabs .nav-link').forEach(b =>
+            b.classList.toggle('active', b.dataset.tab === currentTab));
+        document.getElementById('dateHeader').innerText =
+            currentTab === 'dispatched' ? 'Dispatched At' : 'Approved At';
+        const term = (document.getElementById('dnSearch').value || '').trim().toLowerCase();
+        const list = (currentTab === 'dispatched' ? dispatchedNotes : pendingNotes).filter(o => !term ||
+            [o.invoice_number, o.pi_number, o.order_number, o.customer_name, o.created_by_name]
+                .some(v => v && String(v).toLowerCase().includes(term)));
+        renderTable(list);
+    }
+
     function renderTable(orders) {
         const tbody = document.getElementById('ordersTableBody');
         tbody.innerHTML = '';
 
-        // Show those still needing dispatch (approved / partial) first.
-        const pending = s => (s === 'approved' || s === 'partial');
-        orders.sort((a, b) => {
-            if (pending(a.status) && !pending(b.status)) return -1;
-            if (!pending(a.status) && pending(b.status)) return 1;
-            return new Date(b.created_at) - new Date(a.created_at);
-        });
+        // Newest first: by sale date on Pending, by dispatch date on Dispatched.
+        const stamp = o => currentTab === 'dispatched'
+            ? new Date(o.dispatched_at || o.created_at) : new Date(o.created_at);
+        orders = [...orders].sort((a, b) => stamp(b) - stamp(a));
 
         if (orders.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="8" class="text-center py-5 text-muted">No active dispatch tasks found</td></tr>`;
+            const msg = currentTab === 'dispatched' ? 'No dispatched delivery notes found'
+                                                    : 'No pending delivery notes — nothing waiting to go out';
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center py-5 text-muted">${msg}</td></tr>`;
             return;
         }
 
@@ -247,7 +291,9 @@
                 <td><small class="text-muted">${o.created_by_name || 'System'}</small></td>
                 <td>TZS ${Math.round(Number(o.total_amount)).toLocaleString()}</td>
                 <td>${getStatusBadge(o.status)}</td>
-                <td>${o.approved_at ? new Date(o.approved_at).toLocaleString() : '-'}</td>
+                <td>${currentTab === 'dispatched'
+                    ? (o.dispatched_at ? new Date(o.dispatched_at).toLocaleString() : '-')
+                    : (o.approved_at ? new Date(o.approved_at).toLocaleString() : '-')}</td>
                 <td class="text-end pe-4">
                     ${getActionButtons(o)}
                 </td>
@@ -264,6 +310,13 @@
     }
 
     function getActionButtons(o) {
+        if (currentTab === 'dispatched') {
+            return `
+                 <a href="/api/sales/${o.id}/delivery_note/" target="_blank" class="btn btn-sm btn-outline-secondary">
+                    <i class="bi bi-truck-flatbed"></i> Delivery Note
+                </a>
+            `;
+        }
         if (o.status === 'approved' || o.status === 'partial') {
             const label = o.status === 'partial' ? 'Deliver more' : 'Dispatch';
             return `
