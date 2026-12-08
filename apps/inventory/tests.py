@@ -1052,3 +1052,41 @@ class StockLedgerReportTest(_StockReportData, TestCase):
     def test_no_item_picked_shows_the_picker(self):
         res = self.client.get('/inventory/reports/stock-ledger/')
         self.assertContains(res, 'Select a stock item')
+
+
+class PurchaseOrderTransportTest(TestCase):
+    """Vehicle No., driver name, D/Licence No. and driver mobile ride on the
+    order: saved from the form, shown to the Store Manager and on the PDF."""
+
+    def setUp(self):
+        self.branch = Branch.objects.create(name='Main Branch')
+        self.supplier = Supplier.objects.create(name='Twiga Cement')
+        cat = Category.objects.create(name='POWDER')
+        self.cement = Product.objects.create(name='CEMENT', category=cat, cost=15000, price=20000)
+        self.client.force_login(User.objects.create_superuser(username='boss', password='pw'))
+
+    def test_saved_and_shown(self):
+        res = self.client.post('/api/purchase-orders/', {
+            'supplier': self.supplier.id, 'branch': self.branch.id, 'status': 'draft',
+            'vehicle_number': 'T 123 ABC', 'driver_name': 'Juma Hassan',
+            'driver_licence_number': 'DL-445566', 'driver_mobile': '0712345678',
+            'items_input': [{'product': self.cement.id, 'quantity': 5, 'unit_cost': 15000}],
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 201, res.content)
+        po = PurchaseOrder.objects.get()
+        self.assertEqual((po.vehicle_number, po.driver_name, po.driver_licence_number, po.driver_mobile),
+                         ('T 123 ABC', 'Juma Hassan', 'DL-445566', '0712345678'))
+        row = self.client.get('/api/purchase-orders/').json()[0]
+        self.assertEqual(row['driver_mobile'], '0712345678')
+        self.assertEqual(self.client.get(f'/api/purchase-orders/{po.id}/pdf/').status_code, 200)
+        PurchaseOrder.objects.filter(pk=po.pk).update(status='awaiting_check')
+        page = self.client.get(f'/inventory/deliveries/verify/{po.id}/')
+        self.assertContains(page, 'T 123 ABC')
+        self.assertContains(page, 'DL-445566')
+
+    def test_optional(self):
+        res = self.client.post('/api/purchase-orders/', {
+            'supplier': self.supplier.id, 'branch': self.branch.id, 'status': 'draft',
+            'items_input': [{'product': self.cement.id, 'quantity': 5, 'unit_cost': 15000}],
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 201, res.content)

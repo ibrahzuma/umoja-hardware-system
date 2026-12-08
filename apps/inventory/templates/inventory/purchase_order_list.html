@@ -350,6 +350,11 @@
                 <div class="text-start small mb-2">
                     <div><strong>Supplier:</strong> ${po.supplier_name || '—'}</div>
                     <div><strong>Branch:</strong> ${po.branch_name || '—'}</div>
+                    ${(po.vehicle_number || po.driver_name || po.driver_licence_number || po.driver_mobile) ? `
+                    <div><strong>Vehicle No.:</strong> ${po.vehicle_number || '—'}
+                        &nbsp; <strong>Driver:</strong> ${po.driver_name || '—'}
+                        &nbsp; <strong>D/Licence No.:</strong> ${po.driver_licence_number || '—'}
+                        &nbsp; <strong>Mobile:</strong> ${po.driver_mobile || '—'}</div>` : ''}
                     <div><strong>Status:</strong> ${LABEL[po.status] || po.status}</div>
                     <div><strong>Raised by:</strong> ${po.created_by_name || '—'}</div>
                 </div>

@@ -888,6 +888,10 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
             'doc': {
                 'type': 'PURCHASE ORDER', 'number_label': 'P.O. No.',
                 'number': 'PO-%05d' % po.id, 'date': po.order_date or po.created_at,
+                'transport': [(label, value) for label, value in (
+                    ('Vehicle No.', po.vehicle_number), ('Driver Name', po.driver_name),
+                    ('D/Licence No.', po.driver_licence_number), ('Driver Mobile', po.driver_mobile),
+                ) if value],
                 'valid_until': None, 'page': '1/1',
                 'recipient_label': 'Supplier',
                 'branch': po.branch.name if po.branch else '',

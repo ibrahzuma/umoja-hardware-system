@@ -34,6 +34,27 @@
                     <div class="form-text">Leave on today, or back-date for an order from before the system was running.</div>
                 </div>
                 {% endif %}
+
+                <hr>
+                <div class="fw-semibold mb-2"><i class="bi bi-truck"></i> Transport</div>
+                <div class="mb-2">
+                    <label class="form-label small mb-1">Vehicle No.</label>
+                    <input type="text" class="form-control" id="poVehicleNumber" maxlength="50" autocomplete="off"
+                           placeholder="e.g. T 123 ABC">
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small mb-1">Driver Name</label>
+                    <input type="text" class="form-control" id="poDriverName" maxlength="100" autocomplete="off">
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small mb-1">D/Licence No.</label>
+                    <input type="text" class="form-control" id="poDriverLicence" maxlength="50" autocomplete="off">
+                </div>
+                <div class="mb-0">
+                    <label class="form-label small mb-1">Driver Mobile No.</label>
+                    <input type="tel" class="form-control" id="poDriverMobile" maxlength="30" autocomplete="off"
+                           placeholder="e.g. 0712 345 678">
+                </div>
             </div>
         </div>
     </div>
@@ -365,6 +386,10 @@
 
         const payload = {
             supplier, branch, status: 'draft',
+            vehicle_number: document.getElementById('poVehicleNumber').value.trim(),
+            driver_name: document.getElementById('poDriverName').value.trim(),
+            driver_licence_number: document.getElementById('poDriverLicence').value.trim(),
+            driver_mobile: document.getElementById('poDriverMobile').value.trim(),
             godown: document.getElementById('poGodown').value || null,
             items_input: lineItems.map(i => ({ product: i.product, quantity: i.quantity, unit: i.unit, unit_cost: i.unit_cost })),
         };

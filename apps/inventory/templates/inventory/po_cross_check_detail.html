@@ -57,6 +57,24 @@
 </div>
 {% endif %}
 
+{% if po.vehicle_number or po.driver_name or po.driver_licence_number or po.driver_mobile %}
+<div class="card shadow-sm mb-4 border-start border-secondary border-4">
+    <div class="card-body py-3">
+        <div class="small text-muted text-uppercase mb-2 fw-semibold"><i class="bi bi-truck"></i> Transport</div>
+        <div class="row small">
+            <div class="col-6 col-md-3"><span class="text-muted">Vehicle No.:</span>
+                <div class="fw-semibold">{{ po.vehicle_number|default:"—" }}</div></div>
+            <div class="col-6 col-md-3"><span class="text-muted">Driver Name:</span>
+                <div class="fw-semibold">{{ po.driver_name|default:"—" }}</div></div>
+            <div class="col-6 col-md-3"><span class="text-muted">D/Licence No.:</span>
+                <div class="fw-semibold">{{ po.driver_licence_number|default:"—" }}</div></div>
+            <div class="col-6 col-md-3"><span class="text-muted">Driver Mobile No.:</span>
+                <div class="fw-semibold">{{ po.driver_mobile|default:"—" }}</div></div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <div class="card shadow-sm mb-4">
     <div class="card-header bg-white d-flex justify-content-between align-items-center">
         <span class="fw-semibold">Items to check</span>

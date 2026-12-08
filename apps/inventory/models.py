@@ -240,6 +240,11 @@ class PurchaseOrder(models.Model):
                                help_text="Where the goods are received (blank: the branch's default godown)")
     # Defaults to today, but editable so an admin can key an old order in with its real date.
     order_date = models.DateField(default=timezone.localdate)
+    # The supplier's transport bringing the goods, as written on the order.
+    vehicle_number = models.CharField("Vehicle No.", max_length=50, blank=True)
+    driver_name = models.CharField("Driver Name", max_length=100, blank=True)
+    driver_licence_number = models.CharField("D/Licence No.", max_length=50, blank=True)
+    driver_mobile = models.CharField("Driver Mobile No.", max_length=30, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
     total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
