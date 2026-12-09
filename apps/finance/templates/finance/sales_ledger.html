@@ -194,6 +194,19 @@
                         <label class="form-label">Invoice</label>
                         <input type="text" class="form-control" id="confirmInvoice" readonly>
                     </div>
+                    <div class="form-check mb-3 d-none" id="onCreditWrap">
+                        <input class="form-check-input" type="checkbox" id="onCredit">
+                        <label class="form-check-label" for="onCredit">
+                            <strong>Nothing received yet — post on credit</strong>
+                            <div class="small text-muted">The sale goes into the books and the whole amount onto the
+                                customer's statement as owed. Record the money with "Add another receipt" when it comes in.</div>
+                        </label>
+                    </div>
+                    <div class="small text-muted mb-3 d-none" id="onCreditWalkIn">
+                        <i class="bi bi-info-circle"></i> This is a walk-in sale, so it cannot be posted on credit —
+                        link it to a customer first (Sales History → Edit).
+                    </div>
+                    <div id="moneyFields">
                     <div class="mb-3">
                         <label class="form-label">Received By</label>
                         <select class="form-select" id="confirmMethod" required>
@@ -217,6 +230,7 @@
                         <label class="form-label">Reference</label>
                         <input type="text" class="form-control" id="confirmReference"
                             placeholder="Bank ref, transaction ID, cheque no">
+                    </div>
                     </div>
                     <div class="mb-3" id="confirmFileWrap">
                         <label class="form-label">Invoice Attachment <span class="text-muted small">(optional)</span></label>
@@ -254,6 +268,7 @@
         loadBranches();
         loadEntries();
         document.getElementById('confirmForm').addEventListener('submit', submitConfirm);
+        document.getElementById('onCredit').addEventListener('change', applyOnCredit);
         document.getElementById('confirmMethod').addEventListener('change', e =>
             MoneyAccounts.fill(document.getElementById('confirmAccount'), e.target.value, null, confirmBranch));
         
@@ -473,12 +488,35 @@
                       + '<i class="bi bi-paperclip"></i> Invoice</a></div>'
                     : '');
         }
+        if (postedOnCredit(e)) {
+            const got = Number(e.confirmed_amount || 0);
+            const owed = Number(e.total_amount || 0) - got;
+            return '<span class="badge bg-danger">' + (owed > 0 ? 'On credit' : 'Received') + '</span>'
+                + (got > 0 ? '<div><small class="text-muted">' + money(got) + ' received</small></div>' : '')
+                + (owed > 0 ? '<div><small class="text-muted">' + money(owed) + ' owed</small></div>' : '');
+        }
         return '<span class="badge bg-secondary">Not confirmed</span>'
             + '<div><small class="text-muted">' + money(e.total_amount) + ' outstanding</small></div>';
     }
 
+    // Posted with nothing received: in the books and on the customer's
+    // statement, the money still to come in as receipts.
+    function postedOnCredit(e) {
+        return e.status === 'posted' && e.payment_status !== 'confirmed' && !!e.voucher;
+    }
+
     function actionsFor(e) {
         // One button. Posting a sale and recording its money are the same act.
+        if (postedOnCredit(e)) {
+            const gone = e.sale_status === 'cancelled' || e.sale_status === 'deleted';
+            const owed = Number(e.total_amount || 0) - Number(e.confirmed_amount || 0);
+            return '<small class="text-muted d-block">' + escapeHtml(e.posted_by_name || '') + '</small>'
+                + (!gone && owed > 0
+                    ? '<button class="btn btn-sm btn-success mt-1 d-block w-100" onclick="openAddReceipt(' + e.id + ')"'
+                      + ' title="Record money received against this credit sale">'
+                      + '<i class="bi bi-plus-lg"></i> Add receipt</button>'
+                    : '');
+        }
         const done = e.status === 'posted' && e.payment_status === 'confirmed';
         if (done) {
             const gone = e.sale_status === 'cancelled' || e.sale_status === 'deleted';
@@ -545,6 +583,29 @@
             ? 'Optional — only to replace the invoice already attached.'
             : 'A picture or PDF of the invoice, if you have one on hand — can be added later.';
         document.getElementById('confirmSubmit').innerHTML = buttons[which] || buttons.post;
+        const canCredit = which === 'post' && e && e.has_customer;
+        document.getElementById('onCreditWrap').classList.toggle('d-none', !canCredit);
+        document.getElementById('onCreditWalkIn').classList.toggle('d-none',
+            !(which === 'post' && e && !e.has_customer));
+        document.getElementById('onCredit').checked = false;
+        // A credit sale with nothing paid at the till starts ticked.
+        if (canCredit && e.settlement === 'credit' && Number(e.amount_paid || 0) === 0) {
+            document.getElementById('onCredit').checked = true;
+        }
+        applyOnCredit();
+    }
+
+    function applyOnCredit() {
+        const credit = mode === 'post' && document.getElementById('onCredit').checked;
+        document.getElementById('moneyFields').classList.toggle('d-none', credit);
+        ['confirmMethod', 'confirmAccount', 'confirmAmount'].forEach(id => {
+            document.getElementById(id).required = !credit;
+        });
+        if (mode === 'post') {
+            document.getElementById('confirmSubmit').innerHTML = credit
+                ? '<i class="bi bi-journal-check"></i> Post it on credit'
+                : '<i class="bi bi-check-lg"></i> Post it and record the money';
+        }
     }
 
     function openCorrect(id) {
@@ -667,6 +728,30 @@
         }
 
         // mode === 'post'
+        if (document.getElementById('onCredit').checked) {
+            const body = new FormData();
+            body.append('on_credit', '1');
+            if (file) body.append('invoice_document', file);
+            try {
+                const res = await fetch('/api/sales-ledger/' + id + '/post_entry/', {
+                    method: 'POST',
+                    headers: { 'X-CSRFToken': '{{ csrf_token }}' },
+                    body: body
+                });
+                if (res.ok) {
+                    confirmModal.hide();
+                    Swal.fire('Posted on credit', 'The sale is in the books and on the customer\'s statement as owed.', 'success');
+                    loadEntries();
+                } else {
+                    const err = await res.json().catch(() => ({}));
+                    Swal.fire('Error', err.detail || 'Could not post the sale', 'error');
+                }
+            } catch (e) {
+                console.error(e);
+                Swal.fire('Error', 'Could not post the sale', 'error');
+            }
+            return;
+        }
         const body = new FormData();
         body.append('method', document.getElementById('confirmMethod').value);
         body.append('amount', document.getElementById('confirmAmount').value);

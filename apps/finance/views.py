@@ -24,7 +24,7 @@ from apps.core.notify import notify
 from apps.core.models import SystemSettings
 from .credit import credit_balances, available_credit, pending_credit_use, spendable_credit
 from .statements import profit_and_loss, cash_flow, balance_sheet, period_from
-from .sales_ledger import post_to_books, till_account, correct_posting, add_additional_receipt
+from .sales_ledger import post_to_books, till_account, correct_posting, add_additional_receipt, books_voucher
 from django.urls import reverse_lazy
 from django.views.generic import ListView, CreateView, TemplateView
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
@@ -865,7 +865,60 @@ class SalesLedgerViewSet(viewsets.ReadOnlyModelViewSet):
                     f'in the books. Use "Add another receipt" to record the '
                     f'remaining {outstanding:,.0f}.')}, status=400)
             return Response({'detail': 'That sale is already posted and fully paid.'}, status=400)
+        if entry.status == 'posted' and books_voucher(entry) is not None:
+            # Posted on credit: it is in the books already, so money that
+            # comes in now is a receipt against it, not a second posting.
+            return Response({'detail': (
+                'This sale is already posted on credit. Use "Add another receipt" '
+                'to record money received against it.')}, status=400)
+        if str(request.data.get('on_credit') or '').lower() in ('1', 'true', 'yes', 'on'):
+            return self._post_on_credit(request, entry)
         return self._post_entry(request, entry)
+
+    @transaction.atomic
+    def _post_on_credit(self, request, entry):
+        """Post a sale nobody has paid for yet.
+
+        The sale goes into the books and the P&L, and the whole total onto
+        the customer's own ledger (Dr customer, Cr Sales Revenue), so it shows
+        on their statement. No money is recorded: `payment_status` stays
+        'awaiting' and `confirmed_amount` 0, so the cash flow counts nothing
+        and the balance sheet counts it as a debtor. Money that comes in later
+        is an "Add another receipt" against it. A walk-in has no ledger of its
+        own to owe on, so it needs a customer first.
+        """
+        sale = entry.sale
+        if sale is None or not sale.customer_id:
+            return Response({'detail': (
+                'Only a sale to a registered customer can be posted on credit — '
+                'link the sale to the customer first.')}, status=400)
+        now = timezone.now()
+        entry.status = 'posted'
+        entry.posted_by = request.user
+        entry.posted_at = now
+        note = (request.data.get('note') or '').strip()
+        if note:
+            entry.note = note
+        entry.payment_status = 'awaiting'
+        entry.confirmed_amount = Decimal('0')
+        entry.confirmed_method = ''
+        entry.confirmed_account = None
+        document = request.FILES.get('invoice_document')
+        if document is not None:
+            entry.invoice_document = document
+        entry.save()
+        try:
+            post_to_books(entry, request.user, request)
+        except ValidationError as exc:
+            transaction.set_rollback(True)
+            detail = exc.detail.get('detail', exc.detail) if isinstance(exc.detail, dict) else exc.detail
+            if isinstance(detail, dict):
+                detail = next(iter(detail.values()), '')
+            if isinstance(detail, (list, tuple)):
+                detail = ' '.join(str(d) for d in detail)
+            return Response({'detail': f'The books refused this sale: {detail}'}, status=400)
+        entry = self.get_queryset().get(pk=entry.pk)
+        return Response(self.get_serializer(entry).data)
 
     @action(detail=True, methods=['post'])
     def add_receipt(self, request, pk=None):

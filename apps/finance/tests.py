@@ -2337,3 +2337,88 @@ class MoneyVoucherSidesTest(LedgerTestCase):
         ok = self.post('payment', [self.line('debit', self.rent, 100),
                                    self.line('credit', self.cash, 100)])
         self.assertEqual(ok.status_code, 201, ok.content)
+
+
+class PostOnCreditTest(LedgerTestCase):
+    """A credit sale nobody has paid for yet can still be posted: it goes onto
+    the customer's statement as owed, records no money, and later payments are
+    receipts against it."""
+
+    def setUp(self):
+        super().setUp()
+        vouchers.open_the_books()
+        self.sale = self.invoice(total=Decimal('13445000'), number='CR-1')
+        self.entry = SalesLedgerEntry.objects.get(invoice_number='CR-1')
+        self.client.force_login(self.accountant)
+
+    def post_credit(self, entry=None):
+        return self.client.post(f'/api/sales-ledger/{(entry or self.entry).id}/post_entry/',
+                                {'on_credit': '1'})
+
+    def net(self, ledger):
+        rows = GeneralLedgerEntry.objects.filter(account=ledger)
+        return sum((r.debit - r.credit for r in rows), Decimal('0'))
+
+    def test_it_lands_on_the_customers_statement_with_no_money(self):
+        from .ledger_services import party_statement
+        before = cash_flow(date(2000, 1, 1), date(2100, 1, 1))
+        res = self.post_credit()
+        self.assertEqual(res.status_code, 200, res.content)
+        self.entry.refresh_from_db()
+        self.assertEqual((self.entry.status, self.entry.payment_status, self.entry.confirmed_amount),
+                         ('posted', 'awaiting', Decimal('0')))
+        self.assertEqual(self.net(self.customer_ledger), Decimal('13445000'))
+        self.assertEqual(self.net(self.sales), Decimal('-13445000'))
+        _, rows, closing = party_statement(self.customer)
+        self.assertEqual(closing, Decimal('13445000'))
+        self.assertEqual(len(rows), 1)
+        after = cash_flow(date(2000, 1, 1), date(2100, 1, 1))
+        self.assertEqual(Decimal(after['money_in']), Decimal(before['money_in']))   # no money moved
+        from .statements import _debtors
+        self.assertEqual(_debtors(), Decimal('13445000'))
+
+    def test_a_later_payment_is_a_receipt_against_it(self):
+        from .statements import _debtors
+        self.post_credit()
+        self.assertEqual(self.client.post(f'/api/sales-ledger/{self.entry.id}/post_entry/', {
+            'method': 'bank', 'amount': '5000000', 'account': str(self.bank_ledger.id)}).status_code, 400)
+        res = self.client.post(f'/api/sales-ledger/{self.entry.id}/add_receipt/', {
+            'method': 'bank', 'amount': '5000000', 'account': str(self.bank_ledger.id)},
+            content_type='application/json')
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self.net(self.customer_ledger), Decimal('8445000'))
+        self.assertEqual(self.net(self.bank_ledger), Decimal('5000000'))
+        self.assertEqual(_debtors(), Decimal('8445000'))
+        # The money is counted once — on the receipt voucher, not again off the entry.
+        flow = cash_flow(date(2000, 1, 1), date(2100, 1, 1))
+        self.assertEqual(Decimal(flow['money_in']), Decimal('5000000'))
+
+    def test_a_walk_in_cannot_go_on_credit(self):
+        Sale.objects.create(invoice_number='WALK-1', branch=self.branch, customer=None,
+                            customer_name='Walk-in Customer', total_amount=Decimal('1000'),
+                            status='approved')
+        walk = SalesLedgerEntry.objects.get(invoice_number='WALK-1')
+        res = self.post_credit(walk)
+        self.assertEqual(res.status_code, 400)
+        walk.refresh_from_db()
+        self.assertEqual(walk.status, 'pending')
+
+    def test_a_part_paid_sale_counts_its_later_receipt_once(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        self.invoice(total=Decimal('1000'), number='PP-1')
+        entry = SalesLedgerEntry.objects.get(invoice_number='PP-1')
+        self.client.post(f'/api/sales-ledger/{entry.id}/post_entry/', {
+            'method': 'cash', 'amount': '400', 'account': str(self.cash.id),
+            'invoice_document': SimpleUploadedFile('i.pdf', b'%PDF', 'application/pdf')})
+        res = self.client.post(f'/api/sales-ledger/{entry.id}/add_receipt/', {
+            'method': 'cash', 'amount': '600', 'account': str(self.cash.id)},
+            content_type='application/json')
+        self.assertEqual(res.status_code, 200, res.content)
+        flow = cash_flow(date(2000, 1, 1), date(2100, 1, 1))
+        self.assertEqual(Decimal(flow['money_in']), Decimal('1000'))
+        entry.refresh_from_db()
+        self.assertEqual((entry.confirmed_amount, entry.extra_receipts), (Decimal('1000'), Decimal('600')))
+        # Correcting the first payment now would re-post the 600 a second time.
+        res = self.client.post(f'/api/sales-ledger/{entry.id}/correct_payment/', {
+            'method': 'bank', 'amount': '400', 'account': str(self.bank_ledger.id), 'reason': 'x'})
+        self.assertEqual(res.status_code, 400)

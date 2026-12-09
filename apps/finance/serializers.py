@@ -192,6 +192,12 @@ class SalesLedgerEntrySerializer(serializers.ModelSerializer):
     confirmed_account_name = serializers.CharField(source='confirmed_account.name', read_only=True,
                                                    default='')
 
+    has_customer = serializers.SerializerMethodField()
+
+    def get_has_customer(self, obj):
+        """A registered customer, not a walk-in: only those can be posted on credit."""
+        return bool(getattr(obj.sale, 'customer_id', None))
+
     def get_till_account(self, obj):
         """The cash book or bank the seller said the money went into."""
         from .sales_ledger import till_account

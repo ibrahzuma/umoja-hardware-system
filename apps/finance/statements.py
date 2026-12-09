@@ -239,10 +239,14 @@ def cash_flow(date_from, date_to):
     out. A Contra does both at once, so moving money between our own pockets
     nets to nothing here rather than appearing twice.
     """
-    receipts = _sum(SalesLedgerEntry.objects.filter(
+    # The first payment Accounts confirmed on each sale. Later receipts
+    # ("Add another receipt") are on their own Receipt vouchers and counted
+    # with the voucher money below, on the day they came in — not twice.
+    confirmed = SalesLedgerEntry.objects.filter(
         payment_status='confirmed',
         confirmed_at__date__gte=date_from, confirmed_at__date__lte=date_to,
-    ), 'confirmed_amount')
+    )
+    receipts = _sum(confirmed, 'confirmed_amount') - _sum(confirmed, 'extra_receipts')
     other_income = _sum(Income.objects.filter(
         date_received__gte=date_from, date_received__lte=date_to))
 

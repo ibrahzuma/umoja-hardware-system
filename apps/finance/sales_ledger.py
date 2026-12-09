@@ -445,11 +445,12 @@ def add_additional_receipt(entry, user, *, method, account, amount, reference=''
         voucher.refresh_from_db()
 
         entry.confirmed_amount = (entry.confirmed_amount or Decimal('0')) + amount
-        entry.confirmed_method = method
-        entry.confirmed_account = account
-        entry.confirmed_reference = reference or entry.confirmed_reference
-        entry.confirmed_by = user
-        entry.confirmed_at = timezone.now()
+        entry.extra_receipts = (entry.extra_receipts or Decimal('0')) + amount
+        # confirmed_method / account / at stay those of the first posting: the
+        # cash flow dates that money by confirmed_at, and this receipt is
+        # counted on its own voucher, on its own day.
+        if not entry.confirmed_method:
+            entry.confirmed_method = method
         stamp = timezone.localtime().strftime('%Y-%m-%d %H:%M')
         actor = user.get_full_name() or user.username
         line = (f"[{stamp}] Additional receipt by {actor}: "
@@ -489,6 +490,12 @@ def correct_posting(entry, user, *, method, account, amount, reference='', reaso
                                          'Reverse it or keep it from Accounting Home instead.'})
     if not reason.strip():
         raise ValidationError({'detail': 'Say why the posting is being corrected.'})
+    if (entry.extra_receipts or Decimal('0')) > 0:
+        # Re-posting would put those receipts into the new Sales voucher as
+        # well as leaving them on their own Receipt vouchers.
+        raise ValidationError({'detail': (
+            'This sale has later receipts recorded against it with "Add another receipt". '
+            'Reverse those receipt vouchers first, then correct the first payment.')})
     # A "correction" that changes nothing would still reverse the voucher and
     # post an identical one, filling the cash and bank books with pairs that
     # cancel out. Refuse it instead.

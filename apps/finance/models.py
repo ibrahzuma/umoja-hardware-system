@@ -383,6 +383,11 @@ class SalesLedgerEntry(models.Model):
     confirmed_method = models.CharField(max_length=10, choices=CONFIRMED_METHODS, blank=True)
     confirmed_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00,
                                            help_text="Money the accountant has confirmed as received")
+    # The part of confirmed_amount that came in later on "Add another receipt".
+    # That money is in the books on its own Receipt voucher, which the cash
+    # flow already counts on the day it came in, so the cash flow takes it
+    # back off here rather than counting it twice.
+    extra_receipts = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     confirmed_reference = models.CharField(max_length=100, blank=True,
                                            help_text="Bank ref, transaction ID, cheque no")
     # A posted sale later cancelled or deleted at the till stays in the books
