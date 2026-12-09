@@ -2262,6 +2262,14 @@ class CorrectPostedSalePaymentTest(LedgerTestCase):
         self.first.refresh_from_db()
         self.assertEqual(self.first.status, 'posted')
 
+    def test_a_correction_that_changes_nothing_is_refused(self):
+        self.assertEqual(self.correct().status_code, 200)
+        res = self.correct(reason='again')           # same method, amount, account
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('Nothing has changed', res.json()['detail'])
+        self.assertEqual(Voucher.objects.filter(sales_entry=self.entry).count(), 2)
+        self.assertEqual(self.net(self.bank_ledger), Decimal('4800000'))
+
     def test_a_pending_sale_cannot_be_corrected(self):
         Sale.objects.create(invoice_number='FIX-2', branch=self.branch, customer_name='X',
                             total_amount=Decimal('1000'), status='approved')

@@ -489,6 +489,15 @@ def correct_posting(entry, user, *, method, account, amount, reference='', reaso
                                          'Reverse it or keep it from Accounting Home instead.'})
     if not reason.strip():
         raise ValidationError({'detail': 'Say why the posting is being corrected.'})
+    # A "correction" that changes nothing would still reverse the voucher and
+    # post an identical one, filling the cash and bank books with pairs that
+    # cancel out. Refuse it instead.
+    if (document is None and method == entry.confirmed_method
+            and Decimal(str(amount)) == (entry.confirmed_amount or Decimal('0'))
+            and getattr(account, 'pk', account) == entry.confirmed_account_id
+            and (reference or '') == (entry.confirmed_reference or '')):
+        raise ValidationError({'detail': 'Nothing has changed — the method, amount, account and '
+                                         'reference are the same as what is already posted.'})
 
     with transaction.atomic():
         old = books_voucher(entry)
