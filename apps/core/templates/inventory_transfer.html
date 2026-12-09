@@ -95,12 +95,7 @@
                                   placeholder="Purpose of the transfer"></textarea>
                     </div>
 
-                    <label class="form-label">Items</label>
-                    <div class="position-relative mb-2">
-                        <input type="text" id="tProductSearch" class="form-control"
-                               placeholder="Type to search for an item and press Enter to add it...">
-                        <div id="tProductResults" class="list-group shadow tf-results d-none"></div>
-                    </div>
+                    <label class="form-label">Items <span class="text-muted small fw-normal">— add as many as this delivery note carries</span></label>
                     <div class="table-responsive mb-3">
                         <table class="table table-sm align-middle mb-0" data-no-paginate>
                             <thead class="table-light">
@@ -112,9 +107,24 @@
                                 </tr>
                             </thead>
                             <tbody id="tLines">
-                                <tr class="tf-empty"><td colspan="4" class="text-center text-muted small py-3">No items added yet.</td></tr>
+                                <tr class="tf-empty"><td colspan="4" class="text-center text-muted small py-3">No items added yet — search below to add one.</td></tr>
                             </tbody>
                         </table>
+                    </div>
+                    <div class="position-relative mb-1">
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="bi bi-plus-lg"></i></span>
+                            <input type="text" id="tProductSearch" class="form-control"
+                                   placeholder="Search an item to add (name or code), then press Enter...">
+                        </div>
+                        <div id="tProductResults" class="list-group shadow tf-results d-none"></div>
+                    </div>
+                    <div class="mb-3">
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="tAddAnother"
+                                onclick="focusItemSearch()">
+                            <i class="bi bi-plus-circle"></i> <span id="tAddLabel">Add item</span>
+                        </button>
+                        <span class="text-muted small ms-2" id="tLineCount"></span>
                     </div>
                     <div class="d-grid">
                         <button type="submit" class="btn btn-primary" id="tSubmit">Transfer Stock</button>
@@ -291,6 +301,12 @@
         if (input) input.focus();
     }
 
+    function focusItemSearch() {
+        const search = document.getElementById('tProductSearch');
+        search.focus();
+        search.scrollIntoView({block: 'center'});
+    }
+
     function removeLine(productId) {
         lines = lines.filter(l => l.product !== productId);
         renderLines();
@@ -298,8 +314,11 @@
 
     function renderLines() {
         const tbody = document.getElementById('tLines');
+        document.getElementById('tAddLabel').textContent = lines.length ? 'Add another item' : 'Add item';
+        document.getElementById('tLineCount').textContent = lines.length
+            ? lines.length + (lines.length === 1 ? ' item' : ' items') + ' on this transfer' : '';
         if (!lines.length) {
-            tbody.innerHTML = '<tr class="tf-empty"><td colspan="4" class="text-center text-muted small py-3">No items added yet.</td></tr>';
+            tbody.innerHTML = '<tr class="tf-empty"><td colspan="4" class="text-center text-muted small py-3">No items added yet — search below to add one.</td></tr>';
             return;
         }
         tbody.innerHTML = lines.map(l => {
