@@ -337,39 +337,134 @@ class StockTransferViewSet(viewsets.ModelViewSet):
     serializer_class = StockTransferSerializer
     permission_classes = [permissions.DjangoModelPermissions]
 
-    def create(self, request, *args, **kwargs):
+    @staticmethod
+    def _ends(data):
+        """The two godowns, by godown or a branch's default; never the same one."""
         from rest_framework.exceptions import ValidationError
-        from .stock import add_stock, resolve_godown
-        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
-        # Godowns decide; a branch alone means its default godown. Either
-        # side may be given by godown only, and its branch is then its own.
-        source = resolve_godown(data.get('from_branch'), data.get('from_godown'))
-        target = resolve_godown(data.get('to_branch'), data.get('to_godown'))
+        from .stock import resolve_godown
+        source = resolve_godown(data.get('from_branch') or None, data.get('from_godown') or None)
+        target = resolve_godown(data.get('to_branch') or None, data.get('to_godown') or None)
         if source.pk == target.pk:
             raise ValidationError({'to_godown': 'Pick a different godown to move the stock to.'})
-        # Nothing moves that is not there (the trial run excepted).
+        return source, target
+
+    @staticmethod
+    def _check_held(source, wanted):
+        """Nothing moves that is not there (the trial run excepted).
+        `wanted` is {product id: quantity}, summed over the lines."""
+        from rest_framework.exceptions import ValidationError
         from apps.core.models import SystemSettings
+        if SystemSettings.negative_stock_allowed():
+            return
+        held = dict(Stock.objects.filter(product_id__in=wanted, godown=source)
+                    .values_list('product_id', 'quantity'))
+        names = dict(Product.objects.filter(pk__in=wanted).values_list('id', 'name'))
+        for pid, qty in wanted.items():
+            have = held.get(pid) or 0
+            if qty > have:
+                raise ValidationError({'detail': f'{source.name} has only {have} of {names.get(pid, "that item")}.'})
+
+    def create(self, request, *args, **kwargs):
+        from rest_framework.exceptions import ValidationError
+        from .stock import add_stock
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        source, target = self._ends(data)
         try:
             wanted = int(data.get('quantity') or 0)
         except (TypeError, ValueError):
             wanted = 0
-        if data.get('product') and wanted > 0 and not SystemSettings.negative_stock_allowed():
-            held = Stock.objects.filter(product_id=data.get('product'), godown=source) \
-                .values_list('quantity', flat=True).first() or 0
-            if wanted > held:
-                raise ValidationError({'detail': f'{source.name} has only {held} of that item.'})
+        if data.get('product') and wanted > 0:
+            try:
+                self._check_held(source, {int(data.get('product')): wanted})
+            except (TypeError, ValueError):
+                raise ValidationError({'product': 'Pick a product.'})
         data['from_branch'], data['from_godown'] = source.branch_id, source.pk
         data['to_branch'], data['to_godown'] = target.branch_id, target.pk
         serializer = self.get_serializer(data=data)
         serializer.is_valid(raise_exception=True)
 
         with transaction.atomic():
-            transfer = serializer.save()
+            transfer = serializer.save(created_by=request.user)
             add_stock(transfer.product, -transfer.quantity, godown=source)
             add_stock(transfer.product, transfer.quantity, godown=target)
 
         headers = self.get_success_headers(serializer.data)
         return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+
+    @action(detail=False, methods=['post'])
+    def bulk(self, request):
+        """Several items moved together on one delivery note.
+
+        Body: from_godown, to_godown, date (YYYY-MM-DD), dn_number,
+        requested_by, description and items: [{product, quantity}, ...].
+        Every line is checked before any stock moves, and the lot is saved in
+        one transaction, so it lands whole or not at all.
+        """
+        import uuid
+        from datetime import datetime, time
+        from django.utils import timezone
+        from rest_framework.exceptions import ValidationError
+        from .stock import add_stock
+
+        data = request.data
+        source, target = self._ends(data)
+        dn = (data.get('dn_number') or '').strip()
+        requested_by = (data.get('requested_by') or '').strip()
+        description = (data.get('description') or '').strip()
+        errors = {}
+        if not dn:
+            errors['dn_number'] = 'DN No. is required.'
+        if not requested_by:
+            errors['requested_by'] = 'Say who requested the transfer.'
+        if not description:
+            errors['description'] = 'Give the purpose of the transfer.'
+        day = timezone.localdate()
+        if data.get('date'):
+            try:
+                day = datetime.strptime(str(data.get('date'))[:10], '%Y-%m-%d').date()
+            except ValueError:
+                errors['date'] = 'Give the date as YYYY-MM-DD.'
+        if day > timezone.localdate():
+            errors['date'] = 'The date cannot be in the future.'
+
+        wanted = {}
+        for line in data.get('items') or []:
+            try:
+                pid, qty = int(line.get('product')), int(line.get('quantity') or 0)
+            except (TypeError, ValueError, AttributeError):
+                errors['items'] = 'Every line needs a product and a whole quantity.'
+                break
+            if qty <= 0:
+                errors['items'] = 'Every line needs a quantity above zero.'
+                break
+            wanted[pid] = wanted.get(pid, 0) + qty
+        if not wanted and 'items' not in errors:
+            errors['items'] = 'Add at least one item.'
+        if errors:
+            raise ValidationError(errors)
+        products = Product.objects.in_bulk(list(wanted))
+        if len(products) != len(wanted):
+            raise ValidationError({'items': 'One of the items no longer exists.'})
+        self._check_held(source, wanted)
+
+        # Today's transfers keep the time they were keyed; a back-dated one
+        # sits at noon of its day so no timezone shift moves it to another.
+        now = timezone.localtime()
+        when = now if day == now.date() else timezone.make_aware(datetime.combine(day, time(12)))
+        batch = uuid.uuid4()
+        made = []
+        with transaction.atomic():
+            for pid, qty in wanted.items():
+                product = products[pid]
+                made.append(StockTransfer.objects.create(
+                    product=product, quantity=qty, date=when, batch=batch,
+                    from_branch_id=source.branch_id, from_godown=source,
+                    to_branch_id=target.branch_id, to_godown=target,
+                    dn_number=dn, requested_by=requested_by, description=description,
+                    created_by=request.user))
+                add_stock(product, -qty, godown=source)
+                add_stock(product, qty, godown=target)
+        return Response(self.get_serializer(made, many=True).data, status=status.HTTP_201_CREATED)
 
 def _admin_recipients():
     """Users who decide on short deliveries: superusers and the admin role."""

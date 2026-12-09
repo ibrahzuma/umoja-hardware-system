@@ -102,10 +102,12 @@ class StockTransferSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source='product.name', read_only=True)
     from_branch_name = serializers.CharField(source='from_branch.name', read_only=True)
     to_branch_name = serializers.CharField(source='to_branch.name', read_only=True)
+    created_by_name = serializers.CharField(source='created_by.username', read_only=True, default='')
 
     class Meta:
         model = StockTransfer
         fields = '__all__'
+        read_only_fields = ('created_by', 'batch')
 
 class StockAdjustmentSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source='product.name', read_only=True)

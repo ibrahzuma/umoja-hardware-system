@@ -5,6 +5,7 @@ an Admin confirms it, and confirming takes in only what actually arrived while
 the balance stays owing on the same order.
 """
 
+from django.utils import timezone
 from decimal import Decimal
 
 from django.test import TestCase
@@ -747,6 +748,55 @@ class GodownTest(TestCase):
             'product': self.cement.id, 'from_godown': self.voil.id, 'to_godown': self.voil.id,
             'quantity': 1}, content_type='application/json')
         self.assertEqual(res.status_code, 400)
+
+    def _bulk(self, **over):
+        cat = Category.objects.get(name='POWDER')
+        self.sand = getattr(self, 'sand', None) or Product.objects.create(
+            name='SAND', category=cat, unit='tons', cost=1, price=2)
+        from apps.inventory.stock import add_stock
+        if not Stock.objects.filter(product=self.sand, godown=self.voil).exists():
+            add_stock(self.sand, 5, godown=self.voil)
+        body = {'from_godown': self.voil.id, 'to_godown': self.shop1.id,
+                'date': '2026-12-01', 'dn_number': 'DN-77', 'requested_by': 'Juma',
+                'description': 'Restock the shop',
+                'items': [{'product': self.cement.id, 'quantity': 3},
+                          {'product': self.sand.id, 'quantity': 2}]}
+        body.update(over)
+        self.client.force_login(self.admin)
+        return self.client.post('/api/transfers/bulk/', body, content_type='application/json')
+
+    def test_several_items_move_on_one_transfer_note(self):
+        from apps.inventory.models import StockTransfer
+        res = self._bulk()
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual((self.qty(self.voil), self.qty(self.shop1)), (7, 3))
+        sand = Stock.objects.get(product=self.sand, godown=self.shop1).quantity
+        self.assertEqual(sand, 2)
+        rows = StockTransfer.objects.all()
+        self.assertEqual(rows.count(), 2)
+        self.assertEqual(len({r.batch for r in rows}), 1)
+        first = rows.first()
+        self.assertEqual((first.dn_number, first.requested_by, first.description),
+                         ('DN-77', 'Juma', 'Restock the shop'))
+        self.assertEqual(timezone.localtime(first.date).date().isoformat(), '2026-12-01')
+        self.assertEqual(first.created_by, self.admin)
+
+    def test_a_transfer_note_lands_whole_or_not_at_all(self):
+        from apps.inventory.models import StockTransfer
+        res = self._bulk(items=[{'product': self.cement.id, 'quantity': 3},
+                                {'product': self.cement.id, 'quantity': 8}])   # 11 > 10 held
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(self.qty(self.voil), 10)
+        self.assertFalse(StockTransfer.objects.exists())
+
+    def test_a_transfer_note_needs_its_paperwork(self):
+        for field in ('dn_number', 'requested_by', 'description'):
+            res = self._bulk(**{field: ''})
+            self.assertEqual(res.status_code, 400)
+            self.assertIn(field, res.json())
+        self.assertEqual(self._bulk(items=[]).status_code, 400)
+        self.assertEqual(self._bulk(date='2999-01-01').status_code, 400)
+        self.assertEqual(self.qty(self.voil), 10)
 
     def test_an_adjustment_lands_in_its_godown(self):
         self.client.force_login(self.admin)

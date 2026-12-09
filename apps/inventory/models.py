@@ -584,7 +584,16 @@ class StockTransfer(models.Model):
     to_godown = models.ForeignKey(Godown, related_name='transfers_in', on_delete=models.SET_NULL,
                                   null=True, blank=True)
     quantity = models.PositiveIntegerField()
-    date = models.DateTimeField(auto_now_add=True)
+    # The day the goods moved, as written on the delivery note; defaults to now.
+    date = models.DateTimeField(default=timezone.now)
+    # The paperwork: several items moved together share a `batch` and carry
+    # the same DN No., requester and purpose.
+    batch = models.UUIDField(null=True, blank=True, db_index=True)
+    dn_number = models.CharField('DN No.', max_length=50, blank=True)
+    requested_by = models.CharField(max_length=120, blank=True)
+    description = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+                                   null=True, blank=True, related_name='stock_transfers')
 
     class Meta:
         ordering = ['-date', '-id']

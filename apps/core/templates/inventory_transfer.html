@@ -1,5 +1,13 @@
 {% extends 'base.html' %}
 
+{% block extra_css %}
+<style>
+    .tf-results { position: absolute; z-index: 1060; left: 0; right: 0; max-height: 260px; overflow-y: auto; }
+    .tf-results .list-group-item { cursor: pointer; }
+    .tf-results .list-group-item.active-hit { background: #e7f1ff; }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h2 class="text-primary fw-bold">Stock Transfers</h2>
@@ -8,23 +16,34 @@
     </button>
 </div>
 
-<!-- Transfers Table -->
+<div class="mb-3" style="max-width: 420px;">
+    <div class="input-group">
+        <span class="input-group-text"><i class="bi bi-search"></i></span>
+        <input type="search" id="transferSearch" class="form-control"
+               placeholder="Search DN No., item, requested by, purpose...">
+    </div>
+</div>
+
+<!-- Transfers Table: one row per transfer note -->
 <div class="card shadow-sm">
     <div class="card-body p-0">
         <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
+            <table class="table table-hover align-middle mb-0" data-export="Stock Transfers">
                 <thead class="bg-light">
                     <tr>
                         <th class="ps-4">Date</th>
-                        <th>Product</th>
+                        <th>DN No.</th>
                         <th>From</th>
                         <th>To</th>
-                        <th>Quantity</th>
+                        <th>Items</th>
+                        <th class="text-end">Qty</th>
+                        <th>Requested By</th>
+                        <th>Description</th>
                     </tr>
                 </thead>
                 <tbody id="transferTableBody">
                     <tr>
-                        <td colspan="5" class="text-center py-4">Loading...</td>
+                        <td colspan="8" class="text-center py-4">Loading...</td>
                     </tr>
                 </tbody>
             </table>
@@ -34,41 +53,71 @@
 
 <!-- Transfer Modal -->
 <div class="modal fade" id="transferModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title fw-bold">New Stock Transfer</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
-                <form id="transferForm">
-                    <div class="mb-3">
-                        <label class="form-label">Product</label>
-                        <select id="tProduct" class="form-select" required>
-                            <option>Loading...</option>
-                        </select>
+                <form id="transferForm" autocomplete="off">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4">
+                            <label class="form-label">Date <span class="text-danger">*</span></label>
+                            <input type="date" id="tDate" class="form-control" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">DN No. <span class="text-danger">*</span></label>
+                            <input type="text" id="tDn" class="form-control" maxlength="50" required>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">Requested By <span class="text-danger">*</span></label>
+                            <input type="text" id="tRequestedBy" class="form-control" maxlength="120" required>
+                        </div>
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-6">
-                            <label class="form-label">From godown / shop</label>
+                            <label class="form-label">From godown / shop <span class="text-danger">*</span></label>
                             <select id="tFrom" class="form-select" required>
                                 <option>Loading...</option>
                             </select>
-                            <div class="form-text" id="tFromStock">&nbsp;</div>
                         </div>
                         <div class="col-6">
-                            <label class="form-label">To godown / shop</label>
+                            <label class="form-label">To godown / shop <span class="text-danger">*</span></label>
                             <select id="tTo" class="form-select" required>
                                 <option>Loading...</option>
                             </select>
                         </div>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label">Quantity</label>
-                        <input type="number" id="tQty" class="form-control" min="1" required>
+                        <label class="form-label">Description <span class="text-danger">*</span></label>
+                        <textarea id="tDescription" class="form-control" rows="2" required
+                                  placeholder="Purpose of the transfer"></textarea>
+                    </div>
+
+                    <label class="form-label">Items</label>
+                    <div class="position-relative mb-2">
+                        <input type="text" id="tProductSearch" class="form-control"
+                               placeholder="Type to search for an item and press Enter to add it...">
+                        <div id="tProductResults" class="list-group shadow tf-results d-none"></div>
+                    </div>
+                    <div class="table-responsive mb-3">
+                        <table class="table table-sm align-middle mb-0" data-no-paginate>
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Item</th>
+                                    <th class="text-end" style="width: 130px;">In stock (from)</th>
+                                    <th style="width: 130px;">Quantity</th>
+                                    <th style="width: 40px;"></th>
+                                </tr>
+                            </thead>
+                            <tbody id="tLines">
+                                <tr class="tf-empty"><td colspan="4" class="text-center text-muted small py-3">No items added yet.</td></tr>
+                            </tbody>
+                        </table>
                     </div>
                     <div class="d-grid">
-                        <button type="submit" class="btn btn-primary">Transfer Stock</button>
+                        <button type="submit" class="btn btn-primary" id="tSubmit">Transfer Stock</button>
                     </div>
                 </form>
             </div>
@@ -82,40 +131,72 @@
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
     let modal;
+    let products = [];
+    let stockRows = [];
+    let lines = [];          // [{product, name, sku, quantity}]
+    let transferGroups = [];
+    let hits = [], activeHit = -1;
+
+    const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g,
+        c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    const list = d => Array.isArray(d) ? d : (d.results || []);
 
     document.addEventListener('DOMContentLoaded', async function () {
         modal = new bootstrap.Modal(document.getElementById('transferModal'));
-        await Promise.all([fetchTransfers(), loadDropdowns()]);
-
         document.getElementById('transferForm').addEventListener('submit', handleTransfer);
+        document.getElementById('transferSearch').addEventListener('input', renderTransfers);
+        const search = document.getElementById('tProductSearch');
+        search.addEventListener('input', () => searchProducts(search.value));
+        search.addEventListener('focus', () => searchProducts(search.value));
+        search.addEventListener('keydown', onSearchKey);
+        search.addEventListener('blur', () => setTimeout(hideHits, 150));
+        document.getElementById('tFrom').addEventListener('change', renderLines);
+        await Promise.all([fetchTransfers(), loadDropdowns()]);
     });
 
     async function fetchTransfers() {
         const resp = await fetch('/api/transfers/');
-        const data = await resp.json();
-        const tbody = document.getElementById('transferTableBody');
-        tbody.innerHTML = '';
-
-        if (data.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">No transfers recorded</td></tr>';
-            return;
-        }
-
+        const data = list(await resp.json());
+        // One row per transfer note: lines saved together share a batch.
+        const groups = new Map();
         data.forEach(t => {
-            const date = new Date(t.date).toLocaleDateString();
-            tbody.innerHTML += `
-                <tr>
-                    <td class="ps-4 text-muted small">${date}</td>
-                    <td class="fw-medium">${t.product_name}</td>
-                    <td>${t.from_branch_name}${t.from_godown_name ? ' — ' + t.from_godown_name : ''}</td>
-                    <td>${t.to_branch_name}${t.to_godown_name ? ' — ' + t.to_godown_name : ''}</td>
-                    <td class="fw-bold">${t.quantity}</td>
-                </tr>
-            `;
+            const key = t.batch || ('single-' + t.id);
+            if (!groups.has(key)) groups.set(key, Object.assign({}, t, {items: []}));
+            groups.get(key).items.push({name: t.product_name, quantity: t.quantity});
         });
+        transferGroups = Array.from(groups.values());
+        renderTransfers();
     }
 
-    let stockRows = [];
+    function renderTransfers() {
+        const tbody = document.getElementById('transferTableBody');
+        const q = document.getElementById('transferSearch').value.trim().toLowerCase();
+        const shown = transferGroups.filter(g => !q || [
+            g.dn_number, g.requested_by, g.description, g.from_branch_name, g.from_godown_name,
+            g.to_branch_name, g.to_godown_name, ...g.items.map(i => i.name)
+        ].join(' ').toLowerCase().includes(q));
+        if (!shown.length) {
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted">${q ? 'No transfers match your search' : 'No transfers recorded'}</td></tr>`;
+            return;
+        }
+        tbody.innerHTML = shown.map(g => {
+            const date = new Date(g.date).toLocaleDateString('en-GB');
+            const total = g.items.reduce((n, i) => n + Number(i.quantity || 0), 0);
+            const items = g.items.map(i => `<div>${esc(i.name)} <span class="text-muted">× ${Number(i.quantity).toLocaleString()}</span></div>`).join('');
+            return `
+                <tr>
+                    <td class="ps-4 text-muted small text-nowrap">${date}</td>
+                    <td class="fw-semibold">${esc(g.dn_number) || '<span class="text-muted">—</span>'}</td>
+                    <td>${esc(g.from_branch_name)}${g.from_godown_name ? ' — ' + esc(g.from_godown_name) : ''}</td>
+                    <td>${esc(g.to_branch_name)}${g.to_godown_name ? ' — ' + esc(g.to_godown_name) : ''}</td>
+                    <td class="small">${items}</td>
+                    <td class="text-end fw-bold">${total.toLocaleString()}</td>
+                    <td>${esc(g.requested_by) || '<span class="text-muted">—</span>'}</td>
+                    <td class="small">${esc(g.description) || '<span class="text-muted">—</span>'}</td>
+                </tr>`;
+        }).join('');
+    }
+
     async function loadDropdowns() {
         const [pResp, bResp, gResp, sResp] = await Promise.all([
             fetch('/api/products/'),
@@ -123,56 +204,161 @@
             fetch('/api/godowns/?is_active=true'),
             fetch('/api/stocks/')
         ]);
-        const list = d => Array.isArray(d) ? d : (d.results || []);
-        const products = list(await pResp.json());
+        products = list(await pResp.json());
         const branches = list(await bResp.json());
         const godowns = gResp.ok ? list(await gResp.json()) : [];
         stockRows = sResp.ok ? list(await sResp.json()) : [];
-        const pSelect = document.getElementById('tProduct');
-        pSelect.innerHTML = '<option value="">Select Product...</option>' +
-            products.map(p => `<option value="${p.id}">${p.name} (${p.sku})</option>`).join('');
         // Godowns grouped under their branch: a move inside a branch is two
         // godowns of the same group.
         const gOpts = '<option value="">Select godown / shop...</option>' + branches.map(b => {
             const mine = godowns.filter(g => g.branch === b.id);
             if (!mine.length) return '';
-            return `<optgroup label="${b.name}">` +
-                mine.map(g => `<option value="${g.id}" data-branch="${b.id}">${g.name}${g.kind === 'shop' ? ' (shop)' : ''}</option>`).join('') +
+            return `<optgroup label="${esc(b.name)}">` +
+                mine.map(g => `<option value="${g.id}" data-branch="${b.id}">${esc(g.name)}${g.kind === 'shop' ? ' (shop)' : ''}</option>`).join('') +
                 '</optgroup>';
         }).join('');
         document.getElementById('tFrom').innerHTML = gOpts;
         document.getElementById('tTo').innerHTML = gOpts;
-        ['tProduct', 'tFrom'].forEach(id => document.getElementById(id).addEventListener('change', showSourceStock));
     }
 
-    function showSourceStock() {
-        const product = Number(document.getElementById('tProduct').value);
+    function heldAtSource(productId) {
         const godown = Number(document.getElementById('tFrom').value);
-        const hint = document.getElementById('tFromStock');
-        if (!product || !godown) { hint.innerHTML = '&nbsp;'; return; }
-        const have = stockRows.filter(s => s.product === product && s.godown === godown)
+        if (!godown) return null;
+        return stockRows.filter(s => s.product === productId && s.godown === godown)
             .reduce((n, s) => n + Number(s.quantity || 0), 0);
-        hint.textContent = have.toLocaleString() + ' in stock here';
+    }
+
+    // ---- item search ----
+    function searchProducts(text) {
+        const q = text.trim().toLowerCase();
+        const box = document.getElementById('tProductResults');
+        if (!q) { hideHits(); return; }
+        hits = products.filter(p => (p.name + ' ' + (p.sku || '')).toLowerCase().includes(q)).slice(0, 30);
+        activeHit = hits.length ? 0 : -1;
+        if (!hits.length) {
+            box.innerHTML = '<div class="list-group-item text-muted small">No item matches.</div>';
+        } else {
+            box.innerHTML = hits.map((p, i) => {
+                const held = heldAtSource(p.id);
+                return `<div class="list-group-item list-group-item-action d-flex justify-content-between ${i === activeHit ? 'active-hit' : ''}"
+                             data-index="${i}">
+                    <span>${esc(p.name)} <small class="text-muted">${esc(p.sku)}</small></span>
+                    ${held === null ? '' : `<small class="text-muted">${held.toLocaleString()} in stock</small>`}
+                </div>`;
+            }).join('');
+            box.querySelectorAll('[data-index]').forEach(el =>
+                el.addEventListener('mousedown', ev => { ev.preventDefault(); addLine(hits[Number(el.dataset.index)]); }));
+        }
+        box.classList.remove('d-none');
+    }
+
+    function hideHits() {
+        document.getElementById('tProductResults').classList.add('d-none');
+    }
+
+    function onSearchKey(e) {
+        const box = document.getElementById('tProductResults');
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            if (!hits.length) return;
+            e.preventDefault();
+            activeHit = (activeHit + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length;
+            box.querySelectorAll('[data-index]').forEach((el, i) => el.classList.toggle('active-hit', i === activeHit));
+            const el = box.querySelector(`[data-index="${activeHit}"]`);
+            if (el) el.scrollIntoView({block: 'nearest'});
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            if (activeHit >= 0 && hits[activeHit]) addLine(hits[activeHit]);
+        } else if (e.key === 'Escape') {
+            hideHits();
+        }
+    }
+
+    function addLine(p) {
+        if (!p) return;
+        const search = document.getElementById('tProductSearch');
+        search.value = '';
+        hideHits();
+        const existing = lines.find(l => l.product === p.id);
+        if (existing) {
+            renderLines();
+            const input = document.querySelector(`#tLines input[data-product="${p.id}"]`);
+            if (input) { input.focus(); input.select(); }
+            return;
+        }
+        lines.push({product: p.id, name: p.name, sku: p.sku, quantity: ''});
+        renderLines();
+        const input = document.querySelector(`#tLines input[data-product="${p.id}"]`);
+        if (input) input.focus();
+    }
+
+    function removeLine(productId) {
+        lines = lines.filter(l => l.product !== productId);
+        renderLines();
+    }
+
+    function renderLines() {
+        const tbody = document.getElementById('tLines');
+        if (!lines.length) {
+            tbody.innerHTML = '<tr class="tf-empty"><td colspan="4" class="text-center text-muted small py-3">No items added yet.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = lines.map(l => {
+            const held = heldAtSource(l.product);
+            const over = held !== null && Number(l.quantity) > held;
+            return `<tr>
+                <td>${esc(l.name)} <small class="text-muted">${esc(l.sku)}</small></td>
+                <td class="text-end ${over ? 'text-danger fw-bold' : 'text-muted'}">${held === null ? '—' : held.toLocaleString()}</td>
+                <td><input type="number" min="1" step="1" class="form-control form-control-sm ${over ? 'is-invalid' : ''}"
+                           data-product="${l.product}" value="${esc(l.quantity)}"></td>
+                <td><button type="button" class="btn btn-sm btn-outline-danger" data-remove="${l.product}" title="Remove">
+                    <i class="bi bi-x"></i></button></td>
+            </tr>`;
+        }).join('');
+        tbody.querySelectorAll('input[data-product]').forEach(input => {
+            input.addEventListener('input', () => {
+                const line = lines.find(l => l.product === Number(input.dataset.product));
+                if (line) line.quantity = input.value;
+                const held = heldAtSource(Number(input.dataset.product));
+                input.classList.toggle('is-invalid', held !== null && Number(input.value) > held);
+            });
+            input.addEventListener('keydown', ev => {
+                if (ev.key === 'Enter') { ev.preventDefault(); document.getElementById('tProductSearch').focus(); }
+            });
+        });
+        tbody.querySelectorAll('[data-remove]').forEach(btn =>
+            btn.addEventListener('click', () => removeLine(Number(btn.dataset.remove))));
     }
 
     async function handleTransfer(e) {
         e.preventDefault();
         const from = document.getElementById('tFrom'), to = document.getElementById('tTo');
-        const data = {
-            product: document.getElementById('tProduct').value,
-            from_godown: from.value,
-            to_godown: to.value,
-            from_branch: from.selectedOptions[0] ? from.selectedOptions[0].dataset.branch : '',
-            to_branch: to.selectedOptions[0] ? to.selectedOptions[0].dataset.branch : '',
-            quantity: document.getElementById('tQty').value
-        };
-        if (data.from_godown === data.to_godown) {
+        if (from.value && from.value === to.value) {
             Swal.fire('Error', 'Pick a different godown to move the stock to.', 'error');
             return;
         }
+        if (!lines.length) {
+            Swal.fire('Error', 'Add at least one item.', 'error');
+            return;
+        }
+        const bad = lines.find(l => !(Number(l.quantity) > 0) || !Number.isInteger(Number(l.quantity)));
+        if (bad) {
+            Swal.fire('Error', `Enter a whole quantity for ${bad.name}.`, 'error');
+            return;
+        }
+        const data = {
+            date: document.getElementById('tDate').value,
+            dn_number: document.getElementById('tDn').value.trim(),
+            requested_by: document.getElementById('tRequestedBy').value.trim(),
+            description: document.getElementById('tDescription').value.trim(),
+            from_godown: from.value,
+            to_godown: to.value,
+            items: lines.map(l => ({product: l.product, quantity: Number(l.quantity)}))
+        };
 
+        const btn = document.getElementById('tSubmit');
+        btn.disabled = true;
         try {
-            const resp = await fetch('/api/transfers/', {
+            const resp = await fetch('/api/transfers/bulk/', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
                 body: JSON.stringify(data)
@@ -180,20 +366,32 @@
 
             if (resp.ok) {
                 modal.hide();
-                Swal.fire('Success', 'Transfer Complete', 'success');
+                Swal.fire('Success', `Transfer complete — ${lines.length} item(s) moved.`, 'success');
+                const sResp = await fetch('/api/stocks/');
+                if (sResp.ok) stockRows = list(await sResp.json());
                 fetchTransfers();
             } else {
                 let msg = 'Failed to transfer. Check stock levels.';
                 try { const err = await resp.json(); msg = err.detail || Object.values(err).flat().join(' ') || msg; } catch (_) {}
                 Swal.fire('Error', msg, 'error');
             }
-        } catch (e) {
-            console.error(e);
+        } catch (err) {
+            console.error(err);
+            Swal.fire('Error', 'Could not reach the server. Try again.', 'error');
+        } finally {
+            btn.disabled = false;
         }
     }
 
     function openTransferModal() {
         document.getElementById('transferForm').reset();
+        lines = [];
+        renderLines();
+        const today = new Date();
+        const iso = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+        const dateBox = document.getElementById('tDate');
+        dateBox.value = iso;
+        dateBox.max = iso;
         modal.show();
     }
 </script>
