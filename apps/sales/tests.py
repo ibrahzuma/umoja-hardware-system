@@ -1035,3 +1035,58 @@ class PiNumberRequiredTest(TestCase):
         self.assertEqual(res.status_code, 400)
         sale.refresh_from_db()
         self.assertEqual(sale.pi_number, 'PI-5')
+
+
+class DeliveryNoteDateTest(TestCase):
+    """The delivery note carries the day the goods went out, not the day it is printed."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command('create_roles', verbosity=0)
+
+    def setUp(self):
+        from apps.inventory.models import Stock
+        from apps.sales.models import SaleItem
+        self.branch = Branch.objects.create(name='Main Branch')
+        cat = Category.objects.create(name='METAL')
+        rod = Product.objects.create(name='NONDO 16MM', category=cat, cost=40000, price=50000)
+        Stock.objects.create(product=rod, branch=self.branch, quantity=100)
+        self.admin = User.objects.create_user(username='boss', password='pw', role='admin', is_superuser=True)
+        self.client.force_login(self.admin)
+        self.sale = Sale.objects.create(branch=self.branch, customer_name='DF MISTRY', invoice_number='DN1',
+                                        status='approved', total_amount=500000, pi_number='401974')
+        self.item = SaleItem.objects.create(sale=self.sale, product=rod, quantity=10,
+                                            price_at_sale=50000, subtotal=500000)
+
+    def note_date(self):
+        from unittest import mock
+        with mock.patch('apps.sales.utils.render_to_pdf') as render:
+            render.return_value = __import__('django.http', fromlist=['HttpResponse']).HttpResponse(b'pdf')
+            self.client.get(f'/api/sales/{self.sale.id}/delivery_note/')
+        return render.call_args[0][1]['doc']['date'].date()
+
+    def dispatch(self, qty, day):
+        res = self.client.post(f'/api/sales/{self.sale.id}/dispatch_order/',
+                               {'store_keeper': self.admin.id, 'lorry_info': 'T 548 DXP', 'dispatched_at': day,
+                                'deliveries': [{'item': self.item.id, 'quantity': qty}]},
+                               content_type='application/json')
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_printed_later_still_shows_the_dispatch_day(self):
+        import datetime as dt
+        self.dispatch(10, '2026-12-07')
+        self.assertEqual(self.note_date(), dt.date(2026, 12, 7))
+
+    def test_a_part_order_shows_its_latest_round(self):
+        import datetime as dt
+        self.dispatch(4, '2026-12-02')
+        self.dispatch(6, '2026-12-05')
+        self.assertEqual(self.note_date(), dt.date(2026, 12, 5))
+
+    def test_an_old_dispatch_without_rounds_uses_the_sale_dispatch_date(self):
+        import datetime as dt
+        from django.utils import timezone
+        Sale.objects.filter(pk=self.sale.pk).update(
+            status='dispatched',
+            dispatched_at=timezone.make_aware(dt.datetime(2026, 11, 30, 9), timezone.get_current_timezone()))
+        self.assertEqual(self.note_date(), dt.date(2026, 11, 30))

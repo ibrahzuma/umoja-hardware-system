@@ -783,15 +783,22 @@ class SaleViewSet(viewsets.ModelViewSet):
             'uom': _uom(it.product),
         } for it in sale.items.all()]
         any_remaining = any(it['remaining'] > 0 for it in items)
-        from .models import load_of
+        from .models import load_of, SaleItemDelivery
         total_weight, unweighed = load_of(sale.items.all())
+        # The day the goods went out, never the day the note is printed: the
+        # latest dispatch round (a part order's note covers everything sent so
+        # far), else the sale's dispatch date; only an undispatched sale, whose
+        # note is a preview, falls back to today.
+        last_round = (SaleItemDelivery.objects.filter(item__sale=sale)
+                      .order_by('-delivered_at').values_list('delivered_at', flat=True).first())
+        dispatch_date = timezone.localtime(last_round or sale.dispatched_at or timezone.now())
         ctx = {
             'doc': {
                 'type': 'DELIVERY NOTE', 'number_label': 'Delivery No.',
                 'number': sale.invoice_number, 'invoice_ref': sale.invoice_number,
                 'lp_number': sale.lp_number, 'pi_number': sale.pi_number,
                 'order_number': sale.order_number,
-                'date': timezone.now(), 'page': '1/1',
+                'date': dispatch_date, 'page': '1/1',
                 'branch': sale.branch.name if sale.branch else '',
                 'contact': _person(sale.user), 'status': sale.status,
                 'recipient_label': 'Ship To',
