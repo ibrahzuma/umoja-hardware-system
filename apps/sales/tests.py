@@ -1090,3 +1090,39 @@ class DeliveryNoteDateTest(TestCase):
             status='dispatched',
             dispatched_at=timezone.make_aware(dt.datetime(2026, 11, 30, 9), timezone.get_current_timezone()))
         self.assertEqual(self.note_date(), dt.date(2026, 11, 30))
+
+
+class SalesListFiltersTest(TestCase):
+    """The order screens ask for one tab's sales, not every sale ever made."""
+
+    def setUp(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        self.branch = Branch.objects.create(name='Main Branch')
+        self.admin = User.objects.create_superuser(username='flt_admin', password='pw', email='f@example.com')
+        self.client.force_login(self.admin)
+        mk = lambda inv, status, **kw: Sale.objects.create(
+            invoice_number=inv, branch=self.branch, total_amount=Decimal('1000'), status=status, **kw)
+        mk('P-1', 'pending')
+        mk('A-1', 'approved')
+        mk('PA-1', 'partial')
+        old = mk('D-OLD', 'dispatched', dispatched_at=timezone.now() - timedelta(days=60))
+        Sale.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=60))
+        mk('D-NEW', 'dispatched', dispatched_at=timezone.now())
+
+    def invoices(self, query):
+        return sorted(s['invoice_number'] for s in self.client.get('/api/sales/?' + query).json())
+
+    def test_status_narrows_the_list(self):
+        self.assertEqual(self.invoices('status=pending'), ['P-1'])
+        self.assertEqual(self.invoices('status=approved,partial'), ['A-1', 'PA-1'])
+        self.assertEqual(len(self.invoices('')), 5)
+
+    def test_since_keeps_recent_dispatches_only(self):
+        from django.utils import timezone
+        today = timezone.localdate().isoformat()
+        self.assertEqual(self.invoices('status=dispatched&since=' + today), ['D-NEW'])
+        self.assertEqual(self.invoices('status=dispatched&since=bad'), ['D-NEW', 'D-OLD'])
+
+    def test_credit_filter_still_works(self):
+        self.assertIn('P-1', self.invoices('status=credit'))

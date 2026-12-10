@@ -138,6 +138,26 @@ class SaleViewSet(viewsets.ModelViewSet):
                     output_field=DecimalField(max_digits=12, decimal_places=2),
                 )
             ).filter(total_paid__lt=F('total_amount'))
+        elif status and self.action == 'list':
+            # ?status=pending or ?status=approved,partial — so a screen that
+            # shows one tab need not download every sale ever made (on a
+            # phone that download used to break off and the page hung).
+            wanted = [s.strip() for s in status.split(',') if s.strip()]
+            if wanted:
+                queryset = queryset.filter(status__in=wanted)
+        since = self.request.query_params.get('since')
+        if since and self.action == 'list':
+            # ?since=YYYY-MM-DD: sales dispatched on or after that day — or,
+            # for one with no dispatch date recorded, made on or after it.
+            from datetime import datetime
+            from django.db.models import Q
+            try:
+                day = datetime.strptime(since, '%Y-%m-%d').date()
+            except ValueError:
+                day = None
+            if day is not None:
+                queryset = queryset.filter(Q(dispatched_at__date__gte=day)
+                                           | Q(dispatched_at__isnull=True, created_at__date__gte=day))
         return queryset
 
     def perform_create(self, serializer):

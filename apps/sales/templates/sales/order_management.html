@@ -290,29 +290,68 @@
         }
     }
 
-    async function loadOrders() {
-        try {
-            const data = await api.get('/api/sales/');
-            const orders = Array.isArray(data) ? data : data.results;
-            window.allOrders = orders; // Store for access in modal
+    // Each tab asks the server for its own orders only. Downloading every
+    // sale ever made (3 MB+) used to break off on a phone's mobile data and
+    // leave this page spinning for good.
+    function isoDay(d) {
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
 
-            // Update counts
-            document.getElementById('countPending').innerText = orders.filter(o => o.status === 'pending').length;
-            document.getElementById('countApproved').innerText = orders.filter(o => o.status === 'approved' || o.status === 'partial').length;
-            document.getElementById('countDispatched').innerText = orders.filter(o => {
-                const today = new Date().toDateString();
-                const od = new Date(o.created_at).toDateString();
-                return o.status === 'dispatched' && today === od;
-            }).length;
+    async function fetchOrders(query) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 45000);
+        try {
+            const res = await fetch('/api/sales/?' + query, { signal: controller.signal, credentials: 'same-origin' });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            return Array.isArray(data) ? data : (data.results || []);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    const DISPATCHED_DAYS = 3;
+    let loadSeq = 0;
+    async function loadOrders() {
+        const seq = ++loadSeq;
+        const tbody = document.getElementById('ordersTableBody');
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-5 text-muted">'
+            + '<div class="spinner-border text-primary" role="status"></div>'
+            + '<p class="mt-2 mb-0">Loading orders...</p></td></tr>';
+        try {
+            const now = new Date();
+            const today = isoDay(now);
+            const from = new Date(now.getTime() - DISPATCHED_DAYS * 86400000);
+            const [pending, approved, recentDispatched] = await Promise.all([
+                fetchOrders('status=pending'),
+                fetchOrders('status=approved,partial'),
+                currentFilter === 'dispatched'
+                    ? fetchOrders('status=dispatched&since=' + isoDay(from))
+                    : fetchOrders('status=dispatched&since=' + today),
+            ]);
+            if (seq !== loadSeq) return;   // a newer tab press is already loading
+
+            const byId = new Map();
+            pending.concat(approved, recentDispatched).forEach(o => byId.set(o.id, o));
+            window.allOrders = Array.from(byId.values()); // Store for access in modal
+
+            document.getElementById('countPending').innerText = pending.length;
+            document.getElementById('countApproved').innerText = approved.length;
+            document.getElementById('countDispatched').innerText = recentDispatched.filter(o =>
+                isoDay(new Date(o.dispatched_at || o.created_at)) === today).length;
 
             // The Approved tab also carries partly delivered orders — they are
             // past approval and still waiting to finish dispatching.
-            renderTable(orders.filter(o =>
-                o.status === currentFilter ||
-                (currentFilter === 'approved' && o.status === 'partial')));
+            renderTable(currentFilter === 'pending' ? pending
+                : currentFilter === 'approved' ? approved
+                : recentDispatched);
         } catch (e) {
             console.error(e);
-            document.getElementById('ordersTableBody').innerHTML = `<tr><td colspan="6" class="text-center text-danger py-4">Failed to load orders</td></tr>`;
+            if (seq !== loadSeq) return;
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-4">'
+                + 'Could not load the orders — the connection may be weak.'
+                + '<div class="mt-2"><button class="btn btn-sm btn-primary" onclick="loadOrders()">'
+                + '<i class="bi bi-arrow-clockwise"></i> Try again</button></div></td></tr>';
         }
     }
 
@@ -321,7 +360,7 @@
         tbody.innerHTML = '';
 
         if (orders.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="6" class="text-center py-5 text-muted">No ${currentFilter} orders found</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" class="text-center py-5 text-muted">${currentFilter === 'dispatched' ? 'No orders dispatched in the last ' + DISPATCHED_DAYS + ' days' : 'No ' + currentFilter + ' orders found'}</td></tr>`;
             return;
         }
 
