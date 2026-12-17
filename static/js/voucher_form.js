@@ -45,6 +45,142 @@
 
   function r2(n) { return Math.round(n * 100) / 100; }
 
+  /* ------------------------------------------------------- ledger search box
+     Wraps every row's account <select> with a text input + filtered dropdown
+     so the user can type a ledger name or code — crucial on Receipt / Payment
+     vouchers where the customer or supplier list is long. The <select> stays
+     in the DOM for form submission; the picker just sets its value and fires
+     a change event so the rest of the file carries on unchanged. */
+  function wrapSelectWithSearch(select) {
+    if (select.dataset.hasSearch === '1') { return; }
+    select.dataset.hasSearch = '1';
+
+    var wrap = document.createElement('div');
+    wrap.className = 'ledger-picker';
+    select.parentNode.insertBefore(wrap, select);
+
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'form-control form-control-sm ledger-search';
+    input.placeholder = 'Search ledger by name or code…';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+
+    var menu = document.createElement('div');
+    menu.className = 'ledger-menu';
+    menu.hidden = true;
+
+    wrap.appendChild(input);
+    wrap.appendChild(menu);
+    wrap.appendChild(select);
+
+    function selectedLabel() {
+      var opt = select.options[select.selectedIndex];
+      if (!opt || !opt.value) { return ''; }
+      return opt.textContent;
+    }
+
+    function refreshLabel() {
+      if (document.activeElement !== input) { input.value = selectedLabel(); }
+    }
+
+    function openMenu(query) {
+      var q = (query || '').trim().toLowerCase();
+      var items = [];
+      for (var i = 0; i < select.options.length; i++) {
+        var opt = select.options[i];
+        if (!opt.value) { continue; }                                    // skip the "-- select … --" placeholder
+        if (q && opt.textContent.toLowerCase().indexOf(q) === -1) { continue; }
+        items.push(opt);
+      }
+      if (!items.length) {
+        menu.innerHTML = '<div class="p-2 small text-muted">No ledger matches "' + escapeHtml(q) + '".</div>';
+      } else {
+        var html = '';
+        items.forEach(function (opt) {
+          var picked = opt.value === select.value;
+          html += '<div class="ledger-opt' + (picked ? ' selected-opt' : '') + '" '
+                + 'data-id="' + opt.value + '" onmousedown="event.preventDefault()">'
+                + escapeHtml(opt.textContent) + '</div>';
+        });
+        menu.innerHTML = html;
+        menu.querySelectorAll('.ledger-opt').forEach(function (el) {
+          el.addEventListener('click', function () {
+            select.value = el.dataset.id;
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            refreshLabel();
+            menu.hidden = true;
+          });
+        });
+      }
+      menu.hidden = false;
+    }
+
+    input.addEventListener('focus', function () {
+      closeOtherPickers(input);
+      input.value = selectedLabel();                                     // start with the current pick selectable, not a stale search
+      input.select();
+      openMenu('');
+    });
+    input.addEventListener('input', function () { openMenu(input.value); });
+    input.addEventListener('blur', function () { setTimeout(refreshLabel, 150); });
+    input.addEventListener('keydown', function (e) {
+      if (menu.hidden) { return; }
+      var opts = menu.querySelectorAll('.ledger-opt');
+      if (!opts.length) {
+        if (e.key === 'Escape') { menu.hidden = true; input.blur(); }
+        return;
+      }
+      var idx = -1;
+      opts.forEach(function (o, i) { if (o.classList.contains('active-opt')) { idx = i; } });
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (idx >= 0) { opts[idx].classList.remove('active-opt'); }
+        idx = (idx + 1) % opts.length;
+        opts[idx].classList.add('active-opt');
+        opts[idx].scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (idx >= 0) { opts[idx].classList.remove('active-opt'); }
+        idx = idx <= 0 ? opts.length - 1 : idx - 1;
+        opts[idx].classList.add('active-opt');
+        opts[idx].scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        var pick = idx >= 0 ? opts[idx] : opts[0];
+        if (pick) { pick.click(); }
+      } else if (e.key === 'Escape') {
+        menu.hidden = true;
+        input.blur();
+      }
+    });
+
+    /* applySide() rebuilds the select's options when a row's side flips.
+       Watch for that and refresh the label so the input never shows a ledger
+       the new side has no option for. */
+    var observer = new MutationObserver(refreshLabel);
+    observer.observe(select, { childList: true });
+
+    refreshLabel();
+  }
+
+  function closeOtherPickers(exceptInput) {
+    document.querySelectorAll('.ledger-picker').forEach(function (p) {
+      var inp = p.querySelector('.ledger-search');
+      var menu = p.querySelector('.ledger-menu');
+      if (!inp || inp === exceptInput) { return; }
+      if (menu) { menu.hidden = true; }
+      // Reset a half-typed query on the picker that is losing focus.
+      var sel = p.querySelector('.account-select');
+      var opt = sel && sel.options[sel.selectedIndex];
+      inp.value = opt && opt.value ? opt.textContent : '';
+    });
+  }
+
+  document.addEventListener('mousedown', function (e) {
+    if (!e.target.closest('.ledger-picker')) { closeOtherPickers(null); }
+  });
+
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -102,6 +238,7 @@
 
   function bindRow(tr) {
     var select = tr.querySelector('.account-select');
+    wrapSelectWithSearch(select);
     select.addEventListener('change', function () {
       if (tr.dataset.auto === '1' && select.value) { markManual(tr); }
       updateKind(tr);

@@ -17,6 +17,28 @@ header form does not define, exactly as in the original — both systems settled
 on a minimal invoice header, with the party, the payment status and the VAT
 split all read off the accounting lines instead.
 {% endcomment %}
+{% block extra_head %}
+<style>
+    /* Searchable ledger picker — wraps each row's Dr/Cr <select> so the user
+       can type a customer / supplier / ledger name or code instead of
+       scrolling the whole chart of accounts. The <select> itself stays in
+       the DOM (hidden) so form submission and the rest of voucher_form.js
+       keep working untouched. */
+    .ledger-picker { position: relative; flex: 1 1 auto; min-width: 0; }
+    .ledger-picker .account-select { display: none !important; }
+    .ledger-picker .ledger-search { width: 100%; }
+    .ledger-menu {
+        position: absolute; top: 100%; left: 0; right: 0;
+        background: #fff; border: 1px solid #dee2e6; border-radius: .25rem;
+        max-height: 280px; overflow-y: auto; z-index: 1050;
+        box-shadow: 0 .25rem .75rem rgba(0,0,0,.12);
+    }
+    .ledger-opt { padding: .3rem .5rem; cursor: pointer; line-height: 1.2; }
+    .ledger-opt:hover, .ledger-opt.active-opt { background: #e9ecef; }
+    .ledger-opt.selected-opt { background: #cfe2ff; }
+    .ledger-opt .ledger-code { color: #6c757d; font-size: .78rem; margin-right: .35rem; }
+</style>
+{% endblock %}
 {% block heading %}{{ type_label }} {% if voucher %}<span class="text-primary">{{ voucher.number }}</span> {{ voucher.status|status_badge }}{% else %}<span class="badge text-bg-secondary">New</span>{% endif %}{% endblock %}
 {% block page_actions %}
 <span class="kbd-hint d-none d-lg-inline"><kbd>Alt</kbd>+<kbd>D</kbd> debit line &nbsp; <kbd>Alt</kbd>+<kbd>C</kbd> credit line &nbsp; <kbd>Ctrl</kbd>+<kbd>S</kbd> save &nbsp; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> post</span>

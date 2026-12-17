@@ -20,6 +20,26 @@
     .diff-bad { color: #dc3545; }
     .side-title-debit { border-left: 4px solid #0d6efd; }
     .side-title-credit { border-left: 4px solid #dc3545; }
+
+    /* Searchable ledger picker — the Dr/Cr account dropdown. Replaces a native
+       <select> so the user can type a customer / supplier / ledger name or code
+       instead of scrolling through every sub-ledger. */
+    .ledger-picker { position: relative; }
+    .ledger-menu {
+        position: absolute; top: 100%; left: 0; right: 0;
+        background: #fff; border: 1px solid #dee2e6; border-radius: .25rem;
+        max-height: 280px; overflow-y: auto; z-index: 1050;
+        box-shadow: 0 .25rem .75rem rgba(0,0,0,.12);
+    }
+    .ledger-group {
+        padding: .25rem .5rem; background: #f8f9fa; font-size: .72rem;
+        color: #6c757d; text-transform: uppercase; letter-spacing: .5px;
+        position: sticky; top: 0;
+    }
+    .ledger-opt { padding: .3rem .5rem; cursor: pointer; line-height: 1.2; }
+    .ledger-opt:hover, .ledger-opt.active-opt { background: #e9ecef; }
+    .ledger-opt.selected-opt { background: #cfe2ff; }
+    .ledger-opt .ledger-code { color: #6c757d; font-size: .78rem; margin-right: .35rem; }
 </style>
 {% endblock %}
 
@@ -253,20 +273,130 @@
         return money.every(l => accountById[l.account].kind === 'cash') ? 'Cash' : 'Bank';
     }
 
-    function accountOptions(side, selected) {
-        const byKind = {};
-        accounts[side].forEach(a => { (byKind[a.kind_display] = byKind[a.kind_display] || []).push(a); });
-        let html = '<option value="">— pick a ledger —</option>';
-        Object.keys(byKind).sort().forEach(kind => {
-            html += '<optgroup label="' + escapeHtml(kind) + '">';
-            byKind[kind].forEach(a => {
-                html += '<option value="' + a.id + '"' + (String(a.id) === String(selected) ? ' selected' : '') + '>'
-                      + escapeHtml(a.code + '  ' + a.name) + '</option>';
-            });
-            html += '</optgroup>';
-        });
-        return html;
+    // ---- searchable ledger picker ----------------------------------------
+    // Replaces the native <select>: an input the user types a ledger name or
+    // code into, filtered against every eligible ledger for the side. Matches
+    // on "code name" as one string so "ABC"/"ABC Ltd"/an account code all hit.
+
+    function ledgerLabel(a) { return a ? (a.code + '  ' + a.name) : ''; }
+
+    function ledgerPicker(line) {
+        const sel = accountById[line.account];
+        return (
+            '<div class="ledger-picker" data-uid="' + line.uid + '">' +
+                '<input type="text" class="form-control form-control-sm ledger-search" ' +
+                    'placeholder="Search ledger by name or code…" ' +
+                    'value="' + escapeHtml(ledgerLabel(sel)) + '" ' +
+                    'autocomplete="off" spellcheck="false" ' +
+                    'onfocus="openPicker(this, ' + line.uid + ')" ' +
+                    'oninput="filterPicker(this, ' + line.uid + ')" ' +
+                    'onkeydown="pickerKey(event, this, ' + line.uid + ')">' +
+                '<div class="ledger-menu" hidden></div>' +
+            '</div>'
+        );
     }
+
+    function openPicker(input, uid) {
+        closePickers(input);
+        input.select();
+        renderPickerMenu(input, uid, '');
+    }
+
+    function filterPicker(input, uid) {
+        renderPickerMenu(input, uid, input.value.trim().toLowerCase());
+    }
+
+    function renderPickerMenu(input, uid, query) {
+        const line = lines.find(l => l.uid === uid);
+        if (!line) return;
+        const menu = input.nextElementSibling;
+        const pool = accounts[line.side] || [];
+        const match = pool.filter(a => {
+            if (!query) return true;
+            return (a.code + ' ' + a.name).toLowerCase().includes(query);
+        });
+        if (!match.length) {
+            menu.innerHTML = '<div class="p-2 small text-muted">No ledger matches "'
+                + escapeHtml(query) + '".</div>';
+        } else {
+            const byKind = {};
+            match.forEach(a => { (byKind[a.kind_display] = byKind[a.kind_display] || []).push(a); });
+            let html = '';
+            Object.keys(byKind).sort().forEach(kind => {
+                html += '<div class="ledger-group">' + escapeHtml(kind) + '</div>';
+                byKind[kind].forEach(a => {
+                    const picked = String(a.id) === String(line.account);
+                    html += '<div class="ledger-opt' + (picked ? ' selected-opt' : '') + '" '
+                          + 'data-id="' + a.id + '" '
+                          + 'onmousedown="event.preventDefault()" '
+                          + 'onclick="pickLedger(' + uid + ', ' + a.id + ')">'
+                          + '<span class="ledger-code">' + escapeHtml(a.code) + '</span>'
+                          + escapeHtml(a.name)
+                          + '</div>';
+                });
+            });
+            menu.innerHTML = html;
+        }
+        menu.hidden = false;
+    }
+
+    function pickLedger(uid, id) {
+        // onAccount re-renders the lines, which closes this menu naturally.
+        onAccount(uid, String(id));
+    }
+
+    function pickerKey(e, input, uid) {
+        const menu = input.nextElementSibling;
+        if (!menu || menu.hidden) return;
+        const opts = menu.querySelectorAll('.ledger-opt');
+        if (!opts.length) {
+            if (e.key === 'Escape') { menu.hidden = true; input.blur(); }
+            return;
+        }
+        let i = -1;
+        opts.forEach((o, idx) => { if (o.classList.contains('active-opt')) i = idx; });
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (i >= 0) opts[i].classList.remove('active-opt');
+            i = (i + 1) % opts.length;
+            opts[i].classList.add('active-opt');
+            opts[i].scrollIntoView({ block: 'nearest' });
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (i >= 0) opts[i].classList.remove('active-opt');
+            i = i <= 0 ? opts.length - 1 : i - 1;
+            opts[i].classList.add('active-opt');
+            opts[i].scrollIntoView({ block: 'nearest' });
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const opt = i >= 0 ? opts[i] : opts[0];
+            if (opt) pickLedger(uid, opt.dataset.id);
+        } else if (e.key === 'Escape') {
+            menu.hidden = true;
+            input.blur();
+        }
+    }
+
+    function closePickers(except) {
+        document.querySelectorAll('.ledger-picker').forEach(p => {
+            const input = p.querySelector('.ledger-search');
+            if (input === except) return;
+            const menu = p.querySelector('.ledger-menu');
+            if (menu) menu.hidden = true;
+            // Restore the text to whatever ledger is actually picked, so a
+            // half-typed query does not sit in the box pretending to be a
+            // selection.
+            if (input) {
+                const line = lines.find(l => String(l.uid) === String(p.dataset.uid));
+                input.value = ledgerLabel(line ? accountById[line.account] : null);
+            }
+        });
+    }
+
+    // Close any open picker when the user clicks outside one.
+    document.addEventListener('mousedown', e => {
+        if (!e.target.closest('.ledger-picker')) closePickers(null);
+    });
 
     // ---- lines ------------------------------------------------------------
 
@@ -449,9 +579,7 @@
             : '<small class="text-warning-emphasis"><i class="bi bi-lightning-charge"></i> Difference carried here — pick the account</small>';
         tr.innerHTML =
             '<td class="ps-3">' +
-                '<select class="form-select form-select-sm" onchange="onAccount(' + line.uid + ', this.value)">' +
-                    accountOptions(line.side, line.account) +
-                '</select>' +
+                ledgerPicker(line) +
                 hint +
             '</td>' +
             '<td class="text-end">' +
