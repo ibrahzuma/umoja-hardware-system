@@ -278,6 +278,12 @@ class PurchaseOrder(models.Model):
                                            help_text="EFD Receipt No. for this delivery")
     delivery_dn_number = models.CharField(max_length=50, blank=True,
                                           help_text="Delivery Note No. for this delivery")
+    # The day the goods actually arrived, as Afisa Ugavi keys it on confirm —
+    # she is the one who takes the delivery, so this date is hers to pick,
+    # not the Store Manager's. Carried through to the round's DeliveryCheck
+    # when the Store Manager submits, then cleared with the rest.
+    delivery_received_on = models.DateField(null=True, blank=True,
+                                            help_text="Day the goods arrived, as Afisa Ugavi declares it")
 
     class Meta:
         ordering = ['-created_at', '-id']

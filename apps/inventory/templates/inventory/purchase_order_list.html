@@ -186,7 +186,16 @@
                     the balance. The paperwork below goes with the order.
                 </div>
 
-                <div class="row g-2 mb-3 text-start">
+                <div class="row g-2 mb-2 text-start">
+                    <div class="col-6 col-md-3">
+                        <label class="form-label small mb-1 fw-semibold">Delivery Date
+                            <span class="text-danger">*</span></label>
+                        <input type="date" id="cfmReceivedOn" class="form-control form-control-sm"
+                               value="${today}" max="${today}">
+                        <div class="form-text" style="font-size:.7rem;">
+                            The day the goods arrived — not today, if this is an older delivery.
+                        </div>
+                    </div>
                     <div class="col-6 col-md-3">
                         <label class="form-label small mb-1 fw-semibold">Invoice Date</label>
                         <input type="date" id="cfmInvDate" class="form-control form-control-sm" value="${today}">
@@ -222,6 +231,11 @@
             confirmButtonText: 'Send to Store Manager',
             focusConfirm: false,
             preConfirm: () => {
+                const received = document.getElementById('cfmReceivedOn').value;
+                if (!received) {
+                    Swal.showValidationMessage('Pick the day the goods arrived.');
+                    return false;
+                }
                 const items = [];
                 let missing = 0, arrived = 0;
                 document.querySelectorAll('.cfm-qty').forEach(inp => {
@@ -245,6 +259,7 @@
                 }
                 return {
                     items,
+                    received_on: received,
                     invoice_date: document.getElementById('cfmInvDate').value || '',
                     invoice_number: document.getElementById('cfmInvNo').value.trim(),
                     efd_number: document.getElementById('cfmEfd').value.trim(),

@@ -620,6 +620,29 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
                 setattr(po, field, (data.get(key) or '').strip()[:50])
                 fields.append(field)
 
+        # Delivery date — the day the goods actually turned up. Afisa picks
+        # this because she is the one taking the delivery; the Store Manager
+        # then sees it on the cross-check screen and does not need to key it.
+        # Blank is allowed (falls back to today when the round is submitted).
+        raw_received = (data.get('received_on') or '').strip()
+        if raw_received:
+            try:
+                received_on = _date.fromisoformat(raw_received[:10])
+            except ValueError:
+                return Response({'detail': 'Delivery date must be YYYY-MM-DD.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            today = timezone.localdate()
+            if received_on > today:
+                return Response({'detail': 'The delivery date cannot be in the future.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            if po.order_date and received_on < po.order_date:
+                return Response(
+                    {'detail': f"The delivery date cannot be before the order date "
+                               f"({po.order_date:%d %b %Y})."},
+                    status=status.HTTP_400_BAD_REQUEST)
+            po.delivery_received_on = received_on
+            fields.append('delivery_received_on')
+
         # Afisa's declared received quantities, and why any line is short.
         # A declared part delivery that the Store Manager then counts in full
         # goes to stock with no Admin step, so a short line must say why.
@@ -693,9 +716,11 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
             notes_map[item_id] = (ln.get('note') or '').strip()[:255]
         note = (request.data.get('store_note') or '').strip()
 
-        # The day the goods arrived, as the Store Manager keys it — for a
-        # back-dated order that is not the day they press Submit. Anything from
-        # the order date to today; a blank box means today.
+        # The day the goods arrived. Afisa Ugavi picks this on confirm (she
+        # takes the delivery), and the Store Manager inherits it here —
+        # anything explicit in the request still wins so an older cross-check
+        # that keyed the date itself (and the admin override) keep working.
+        # A blank box means today only when Afisa did not pick one either.
         from datetime import date as _date
         today = timezone.localdate()
         raw_day = str(request.data.get('delivered_on') or '').strip()
@@ -705,6 +730,8 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
             except ValueError:
                 return Response({'detail': f"Delivery date '{raw_day}' is not a date."},
                                 status=status.HTTP_400_BAD_REQUEST)
+        elif po.delivery_received_on:
+            delivered_on = po.delivery_received_on
         else:
             delivered_on = today
         if delivered_on > today:
@@ -788,6 +815,7 @@ class PurchaseOrderViewSet(viewsets.ModelViewSet):
             po.delivery_invoice_number = ''
             po.delivery_efd_number = ''
             po.delivery_dn_number = ''
+            po.delivery_received_on = None
 
             if not mismatch:
                 # The count agrees with what was declared, so there is nothing
