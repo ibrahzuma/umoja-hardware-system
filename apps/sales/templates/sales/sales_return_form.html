@@ -1,0 +1,295 @@
+{% extends 'base.html' %}
+{% block title %}New Sales Return{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+        <h2 class="text-primary fw-bold mb-1">New Sales Return</h2>
+        <p class="text-muted mb-0 small">
+            Find the sale, pick what came back on each line, and say how the customer was refunded.
+            Stock goes back on submit, and a Journal voucher is posted to the books in one step.
+        </p>
+    </div>
+    <a href="{% url 'sales:sales_return_list' %}" class="btn btn-outline-secondary">
+        <i class="bi bi-arrow-left"></i> Back to Register
+    </a>
+</div>
+
+<div class="card shadow-sm mb-3">
+    <div class="card-body">
+        <label class="form-label fw-semibold">Invoice Number</label>
+        <div class="input-group">
+            <input type="text" class="form-control" id="invoiceInput"
+                   placeholder="Type the invoice number and press Enter, e.g. SI260050454">
+            <button class="btn btn-primary" onclick="lookupSale()">
+                <i class="bi bi-search"></i> Find Sale
+            </button>
+        </div>
+        <div id="saleHint" class="form-text">The sale must have been dispatched for any item to be returnable.</div>
+    </div>
+</div>
+
+<div id="saleDetails" class="d-none">
+    <div class="card shadow-sm mb-3">
+        <div class="card-body">
+            <div class="row small">
+                <div class="col-md-3"><span class="text-muted">Customer:</span>
+                    <div class="fw-semibold" id="dCustomer"></div></div>
+                <div class="col-md-3"><span class="text-muted">Status:</span>
+                    <div class="fw-semibold" id="dStatus"></div></div>
+                <div class="col-md-3"><span class="text-muted">Goods came from:</span>
+                    <div class="fw-semibold" id="dGodown"></div></div>
+                <div class="col-md-3"><span class="text-muted">Invoice Total:</span>
+                    <div class="fw-semibold" id="dTotal"></div></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card shadow-sm mb-3">
+        <div class="card-body p-0">
+            <table class="table mb-0 align-middle" data-no-paginate>
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-3">Item</th>
+                        <th class="text-end">Sold</th>
+                        <th class="text-end">Dispatched</th>
+                        <th class="text-end">Already returned</th>
+                        <th class="text-end">Still returnable</th>
+                        <th class="text-end">Unit price</th>
+                        <th class="text-end">Returning now</th>
+                        <th class="text-end pe-3">Line total</th>
+                    </tr>
+                </thead>
+                <tbody id="linesBody"></tbody>
+                <tfoot>
+                    <tr class="table-light fw-bold">
+                        <td colspan="7" class="text-end">Total refund</td>
+                        <td class="text-end pe-3" id="dRefundTotal">0</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm mb-3">
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-md-3">
+                    <label class="form-label small text-muted">Return date</label>
+                    <input type="date" class="form-control" id="returnDate">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted">Refund method <span class="text-danger">*</span></label>
+                    <select class="form-select" id="refundMethod" onchange="onMethod()">
+                        <option value="credit">Credit note (sits on their ledger)</option>
+                        <option value="cash">Cash refund</option>
+                        <option value="bank">Bank transfer</option>
+                        <option value="mobile">Mobile money</option>
+                        <option value="cheque">Cheque</option>
+                    </select>
+                </div>
+                <div class="col-md-3" id="accountWrap">
+                    <label class="form-label small text-muted">Refund from <span class="text-danger">*</span></label>
+                    <select class="form-select" id="refundAccount"></select>
+                    <small class="text-muted">The cash book or bank the money came out of.</small>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small text-muted">Stock goes back into</label>
+                    <select class="form-select" id="godownSelect">
+                        <option value="">(Same godown the sale left from)</option>
+                    </select>
+                </div>
+                <div class="col-md-12">
+                    <label class="form-label small text-muted">Reason for the return</label>
+                    <textarea class="form-control" id="reason" rows="2"
+                              placeholder="What the customer said, what you found — anything worth recording."></textarea>
+                </div>
+            </div>
+            <div class="d-flex justify-content-end mt-3 gap-2">
+                <button class="btn btn-outline-secondary" onclick="resetForm()">
+                    <i class="bi bi-x-lg"></i> Cancel
+                </button>
+                <button class="btn btn-success" id="submitBtn" onclick="submitReturn()">
+                    <i class="bi bi-check2-circle"></i> Post Sales Return
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{% load static %}
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src="{% static 'js/money_accounts.js' %}"></script>
+<script>
+    let sale = null;
+
+    function money(n) { return Number(n || 0).toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 2}); }
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        const today = new Date().toISOString().slice(0, 10);
+        document.getElementById('returnDate').value = today;
+        document.getElementById('invoiceInput').addEventListener('keydown', e => {
+            if (e.key === 'Enter') { e.preventDefault(); lookupSale(); }
+        });
+        onMethod();
+        loadGodowns();
+    });
+
+    async function loadGodowns() {
+        try {
+            const res = await fetch('/api/godowns/');
+            const data = res.ok ? await res.json() : [];
+            const sel = document.getElementById('godownSelect');
+            data.forEach(g => {
+                const opt = document.createElement('option');
+                opt.value = g.id;
+                opt.textContent = (g.branch_name ? g.branch_name + ' — ' : '') + g.name;
+                sel.appendChild(opt);
+            });
+        } catch (e) { console.error(e); }
+    }
+
+    function onMethod() {
+        const method = document.getElementById('refundMethod').value;
+        const wrap = document.getElementById('accountWrap');
+        if (method === 'credit') {
+            wrap.classList.add('d-none');
+        } else {
+            wrap.classList.remove('d-none');
+            MoneyAccounts.fill(document.getElementById('refundAccount'), method, null, null);
+        }
+    }
+
+    async function lookupSale() {
+        const inv = document.getElementById('invoiceInput').value.trim();
+        if (!inv) return;
+        try {
+            const res = await fetch('/api/sales-returns/lookup/?invoice=' + encodeURIComponent(inv));
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                Swal.fire('Not found', data.detail || 'No such sale.', 'warning');
+                return;
+            }
+            sale = data;
+            renderSale();
+        } catch (e) {
+            console.error(e);
+            Swal.fire('Error', 'Could not look up the sale.', 'error');
+        }
+    }
+
+    function renderSale() {
+        document.getElementById('saleDetails').classList.remove('d-none');
+        document.getElementById('dCustomer').innerText = sale.customer_name || 'Walk-in Customer';
+        document.getElementById('dStatus').innerText = sale.status;
+        document.getElementById('dGodown').innerText = sale.godown_name || '—';
+        document.getElementById('dTotal').innerText = 'TZS ' + money(sale.total_amount);
+
+        const body = document.getElementById('linesBody');
+        body.innerHTML = sale.items.map(it => `
+            <tr data-item="${it.id}" data-price="${it.unit_price}" data-max="${it.returnable_quantity}">
+                <td class="ps-3">${esc(it.product_name)} <span class="text-muted small">${esc(it.product_unit)}</span></td>
+                <td class="text-end">${it.sold_quantity}</td>
+                <td class="text-end">${it.delivered_quantity}</td>
+                <td class="text-end">${it.already_returned}</td>
+                <td class="text-end fw-semibold">${it.returnable_quantity}</td>
+                <td class="text-end">${money(it.unit_price)}</td>
+                <td class="text-end">
+                    <input type="number" class="form-control form-control-sm text-end return-qty"
+                           min="0" max="${it.returnable_quantity}" step="1" value="0"
+                           ${it.returnable_quantity === 0 ? 'disabled' : ''}
+                           onchange="recalc()">
+                </td>
+                <td class="text-end pe-3 line-total">0</td>
+            </tr>
+        `).join('');
+
+        // Preselect the sale's godown as the destination.
+        if (sale.godown_id) {
+            const sel = document.getElementById('godownSelect');
+            for (const opt of sel.options) {
+                if (String(opt.value) === String(sale.godown_id)) { sel.value = opt.value; break; }
+            }
+        }
+    }
+
+    function recalc() {
+        let total = 0;
+        document.querySelectorAll('#linesBody tr').forEach(tr => {
+            const qty = Math.max(0, Math.min(Number(tr.querySelector('.return-qty').value || 0),
+                                             Number(tr.dataset.max)));
+            const price = Number(tr.dataset.price);
+            const line = qty * price;
+            tr.querySelector('.line-total').innerText = money(line);
+            total += line;
+        });
+        document.getElementById('dRefundTotal').innerText = money(total);
+    }
+
+    function resetForm() {
+        sale = null;
+        document.getElementById('saleDetails').classList.add('d-none');
+        document.getElementById('invoiceInput').value = '';
+        document.getElementById('reason').value = '';
+    }
+
+    async function submitReturn() {
+        if (!sale) return;
+        const lines = [];
+        document.querySelectorAll('#linesBody tr').forEach(tr => {
+            const qty = Number(tr.querySelector('.return-qty').value || 0);
+            if (qty > 0) {
+                lines.push({ sale_item: Number(tr.dataset.item), quantity: qty });
+            }
+        });
+        if (!lines.length) {
+            Swal.fire('Nothing to return', 'Enter a quantity on at least one line.', 'info');
+            return;
+        }
+        const method = document.getElementById('refundMethod').value;
+        const payload = {
+            sale: sale.id,
+            lines,
+            refund_method: method,
+            refund_account: method === 'credit' ? null
+                                                : document.getElementById('refundAccount').value,
+            godown: document.getElementById('godownSelect').value || null,
+            return_date: document.getElementById('returnDate').value,
+            reason: document.getElementById('reason').value,
+        };
+        const btn = document.getElementById('submitBtn');
+        btn.disabled = true;
+        try {
+            const res = await fetch('/api/sales-returns/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                btn.disabled = false;
+                Swal.fire('Not posted', data.detail || 'The return could not be filed.', 'error');
+                return;
+            }
+            await Swal.fire({
+                icon: 'success',
+                title: 'Posted ' + data.return_number,
+                html: 'Stock is back in the godown and the voucher '
+                    + (data.voucher_number ? '<strong>' + esc(data.voucher_number) + '</strong>' : '')
+                    + ' is in the books.',
+            });
+            window.location.href = '/sales/returns/' + data.id + '/';
+        } catch (e) {
+            console.error(e);
+            btn.disabled = false;
+            Swal.fire('Error', 'Could not post the return.', 'error');
+        }
+    }
+</script>
+{% endblock %}

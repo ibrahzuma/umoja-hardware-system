@@ -1,0 +1,82 @@
+{% extends 'base.html' %}
+{% block title %}Sales Returns{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div>
+        <h2 class="text-primary fw-bold mb-1">Sales Returns</h2>
+        <p class="text-muted mb-0 small">
+            Customer returns against a sale — the refund (cash, bank or credit note) and the stock
+            go back in one step, and a Journal voucher goes into the books.
+        </p>
+    </div>
+    <div>
+        <a href="{% url 'sales:sales_return_new' %}" class="btn btn-primary">
+            <i class="bi bi-plus-lg"></i> New Return
+        </a>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        <table class="table table-hover align-middle mb-0" data-export="Sales Returns">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-3">Return No.</th>
+                    <th>Date</th>
+                    <th>Against Invoice</th>
+                    <th>Customer</th>
+                    <th>Refund</th>
+                    <th class="text-end pe-3">Amount</th>
+                    <th>Voucher</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody id="returnsBody">
+                <tr><td colspan="8" class="text-center text-muted py-4">Loading…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    function money(n) { return Number(n || 0).toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 2}); }
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    async function load() {
+        const body = document.getElementById('returnsBody');
+        try {
+            const res = await fetch('/api/sales-returns/');
+            const data = res.ok ? await res.json() : [];
+            if (!data.length) {
+                body.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">No returns filed yet.</td></tr>';
+                return;
+            }
+            body.innerHTML = data.map(r => `
+                <tr>
+                    <td class="ps-3 fw-semibold">
+                        <a href="/sales/returns/${r.id}/">${esc(r.return_number)}</a>
+                    </td>
+                    <td>${esc(r.return_date)}</td>
+                    <td>${esc(r.sale_invoice_number)}</td>
+                    <td>${esc(r.customer_name || 'Walk-in Customer')}</td>
+                    <td><span class="badge bg-light text-dark">${esc(r.refund_method_display)}</span>
+                        ${r.refund_account_name ? ' · ' + esc(r.refund_account_name) : ''}</td>
+                    <td class="text-end pe-3">TZS ${money(r.total_amount)}</td>
+                    <td>${r.voucher_id ? `<a href="/finance/vouchers/${r.voucher_id}/">${esc(r.voucher_number)}</a>` : '—'}</td>
+                    <td><span class="badge ${r.status === 'posted' ? 'bg-success' : 'bg-secondary'}">${esc(r.status)}</span></td>
+                </tr>
+            `).join('');
+        } catch (e) {
+            console.error(e);
+            body.innerHTML = '<tr><td colspan="8" class="text-center text-danger py-4">Could not load returns.</td></tr>';
+        }
+    }
+    load();
+</script>
+{% endblock %}

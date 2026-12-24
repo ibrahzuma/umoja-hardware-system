@@ -1,5 +1,6 @@
 from rest_framework import serializers
-from .models import Sale, SaleItem, Transaction, Customer, Vehicle, Quotation, QuotationItem, load_of
+from .models import (Sale, SaleItem, Transaction, Customer, Vehicle, Quotation,
+                     QuotationItem, SalesReturn, SalesReturnLine, load_of)
 from apps.inventory.models import Product
 from .stock_guard import check_lines
 
@@ -365,3 +366,39 @@ class QuotationSerializer(serializers.ModelSerializer):
         model = Quotation
         fields = '__all__'
         read_only_fields = ('created_at', 'total_amount', 'created_by')
+
+
+class SalesReturnLineSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source='sale_item.product.name', read_only=True)
+    product_unit = serializers.CharField(source='sale_item.product.get_unit_display', read_only=True)
+    sold_quantity = serializers.IntegerField(source='sale_item.quantity', read_only=True)
+
+    class Meta:
+        model = SalesReturnLine
+        fields = ('id', 'sale_item', 'product_name', 'product_unit',
+                  'sold_quantity', 'quantity', 'unit_price', 'total')
+        read_only_fields = ('total',)
+
+
+class SalesReturnSerializer(serializers.ModelSerializer):
+    """Read-only view of a return. Creation goes through the ViewSet's
+    create() which calls `returns.post_return`, so the line data is validated
+    against the sale as part of posting rather than via a nested writer."""
+    lines = SalesReturnLineSerializer(many=True, read_only=True)
+    sale_invoice_number = serializers.CharField(source='sale.invoice_number', read_only=True)
+    customer_name = serializers.CharField(source='sale.customer_name', read_only=True)
+    refund_method_display = serializers.CharField(source='get_refund_method_display', read_only=True)
+    refund_account_name = serializers.CharField(source='refund_account.name', read_only=True, default='')
+    godown_name = serializers.CharField(source='godown.name', read_only=True, default='')
+    voucher_number = serializers.CharField(source='voucher.number', read_only=True, default='')
+    voucher_id = serializers.IntegerField(source='voucher.id', read_only=True, default=None)
+    created_by_name = serializers.CharField(source='created_by.username', read_only=True)
+
+    class Meta:
+        model = SalesReturn
+        fields = ('id', 'return_number', 'return_date', 'sale', 'sale_invoice_number',
+                  'customer_name', 'reason', 'refund_method', 'refund_method_display',
+                  'refund_account', 'refund_account_name', 'godown', 'godown_name',
+                  'total_amount', 'voucher', 'voucher_id', 'voucher_number', 'status',
+                  'created_by', 'created_by_name', 'created_at', 'lines')
+        read_only_fields = fields

@@ -33,5 +33,9 @@ urlpatterns = [
     
     path('quotations/', views.QuotationListView.as_view(), name='quotation_list'),
     path('quotations/create/', views.QuotationCreateView.as_view(), name='quotation_create'),
+
+    path('returns/', views.SalesReturnListView.as_view(), name='sales_return_list'),
+    path('returns/new/', views.SalesReturnCreateView.as_view(), name='sales_return_new'),
+    path('returns/<int:pk>/', views.SalesReturnDetailView.as_view(), name='sales_return_detail'),
 ]
 

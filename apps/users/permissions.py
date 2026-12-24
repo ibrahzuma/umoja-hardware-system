@@ -143,6 +143,13 @@ class CanRecordSupplierPayment(_RolePermission):
     allowed = ('is_cashier',)
 
 
+class CanHandleSalesReturn(_RolePermission):
+    """Who can file a sales return: the accountant (it hits the books), the
+    cashier (they pay the refund out) and admins. The seller does not: a
+    return is a correction to a sale they already made."""
+    allowed = ('is_accountant', 'is_cashier')
+
+
 class CanHandleCash(_RolePermission):
     """The cashier's own registers — petty cash and other payments.
 

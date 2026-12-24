@@ -242,3 +242,71 @@ class QuotationItem(models.Model):
 
     def __str__(self):
         return f"{self.product.name} ({self.quantity})"
+
+
+class SalesReturn(models.Model):
+    """A customer returns items against a sale.
+
+    Writes a Journal voucher — Dr Sales Revenue, Cr the customer (credit note)
+    or Cr the cash/bank ledger (cash refund) — and puts the returned items
+    back into the godown they came from. One return can cover several lines
+    of the sale; several returns can be filed against the same sale, provided
+    the running total does not exceed what was sold.
+    """
+    REFUND_METHODS = (
+        ('credit', 'Credit Note (sits on the customer ledger)'),
+        ('cash', 'Cash Refund'),
+        ('bank', 'Bank Transfer'),
+        ('mobile', 'Mobile Money'),
+        ('cheque', 'Cheque'),
+    )
+    STATUSES = (
+        ('posted', 'Posted'),
+        ('cancelled', 'Cancelled'),
+    )
+    sale = models.ForeignKey(Sale, on_delete=models.PROTECT, related_name='returns')
+    return_number = models.CharField(max_length=20, unique=True, editable=False)
+    return_date = models.DateField(default=timezone.localdate)
+    reason = models.TextField(blank=True, help_text="Why the goods were returned")
+    refund_method = models.CharField(max_length=10, choices=REFUND_METHODS, default='credit')
+    refund_account = models.ForeignKey('finance.LedgerAccount', null=True, blank=True,
+                                       on_delete=models.PROTECT, related_name='+',
+                                       help_text="The cash book or bank the refund went out of "
+                                                 "(blank for a credit note)")
+    godown = models.ForeignKey('inventory.Godown', null=True, blank=True, on_delete=models.PROTECT,
+                               related_name='+', help_text="Where the returned stock goes back to")
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    voucher = models.ForeignKey('finance.Voucher', null=True, blank=True,
+                                on_delete=models.SET_NULL, related_name='+')
+    status = models.CharField(max_length=10, choices=STATUSES, default='posted', db_index=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+                                   related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-return_date', '-id']
+
+    def __str__(self):
+        return f"{self.return_number} — {self.sale.invoice_number}"
+
+    def save(self, *args, **kwargs):
+        if not self.return_number:
+            last = SalesReturn.objects.order_by('-id').first()
+            next_id = (last.id if last else 0) + 1
+            self.return_number = f"SR-{next_id:05d}"
+        super().save(*args, **kwargs)
+
+
+class SalesReturnLine(models.Model):
+    sales_return = models.ForeignKey(SalesReturn, on_delete=models.CASCADE, related_name='lines')
+    sale_item = models.ForeignKey(SaleItem, on_delete=models.PROTECT, related_name='returns')
+    quantity = models.PositiveIntegerField()
+    unit_price = models.DecimalField(max_digits=10, decimal_places=2)
+    total = models.DecimalField(max_digits=12, decimal_places=2)
+
+    def save(self, *args, **kwargs):
+        self.total = (self.unit_price or 0) * (self.quantity or 0)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.sale_item.product.name} x {self.quantity}"

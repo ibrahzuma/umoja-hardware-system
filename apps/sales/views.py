@@ -4,8 +4,11 @@ from apps.users.permissions import IsSales, CanManageVehicles, CanApproveSales
 from rest_framework.decorators import action
 from django.db.models import Q
 from rest_framework.response import Response
-from .models import Sale, SaleItem, Transaction, Customer, Vehicle, Quotation, QuotationItem
-from .serializers import SaleSerializer, SaleItemSerializer, TransactionSerializer, CustomerSerializer, VehicleSerializer, QuotationSerializer, QuotationItemSerializer
+from .models import (Sale, SaleItem, Transaction, Customer, Vehicle, Quotation,
+                     QuotationItem, SalesReturn, SalesReturnLine)
+from .serializers import (SaleSerializer, SaleItemSerializer, TransactionSerializer,
+                          CustomerSerializer, VehicleSerializer, QuotationSerializer,
+                          QuotationItemSerializer, SalesReturnSerializer)
 
 import io
 import csv
@@ -1125,6 +1128,157 @@ class QuotationListView(LoginRequiredMixin, TemplateView):
 class QuotationCreateView(LoginRequiredMixin, TemplateView):
     template_name = 'sales/quotation_create.html'
 
+
+
+class SalesReturnViewSet(viewsets.ModelViewSet):
+    """Sales returns: file one, read the register, drill into one.
+
+    `create` is the real action — the serializer is read-only, so the body
+    carries the ingredients (`sale`, `lines`, refund method / account /
+    godown, reason) and `returns.post_return` does the rest in one
+    transaction (stock back in, Journal voucher posted, SalesReturn saved).
+    An existing return is never edited — mistakes are reversed via the
+    posted Journal voucher and a fresh return is filed."""
+    serializer_class = SalesReturnSerializer
+    queryset = (SalesReturn.objects
+                .select_related('sale', 'refund_account', 'godown', 'voucher', 'created_by')
+                .prefetch_related('lines__sale_item__product'))
+    http_method_names = ['get', 'post', 'head', 'options']
+
+    def get_permissions(self):
+        from apps.users.permissions import CanHandleSalesReturn
+        if self.request.method in permissions.SAFE_METHODS:
+            return [permissions.IsAuthenticated()]
+        return [permissions.IsAuthenticated(), CanHandleSalesReturn()]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        sale = self.request.query_params.get('sale')
+        if sale:
+            qs = qs.filter(sale_id=sale)
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        from .returns import post_return
+        from rest_framework.exceptions import ValidationError
+        data = request.data or {}
+        sale_id = data.get('sale')
+        if not sale_id:
+            return Response({'detail': 'Say which sale this return is against.'}, status=400)
+
+        from .serializers import money_account
+        refund_method = (data.get('refund_method') or '').strip()
+        refund_account = None
+        if refund_method and refund_method != 'credit':
+            raw_account = data.get('refund_account')
+            if raw_account in (None, ''):
+                return Response({'detail': 'Pick the cash book or bank the refund came out of.'},
+                                status=400)
+            try:
+                refund_account = money_account(raw_account, field='refund_account')
+            except ValidationError as exc:
+                return Response({'detail': 'Pick a valid cash book or bank.'}, status=400)
+
+        from apps.inventory.models import Godown
+        godown = None
+        raw_godown = data.get('godown')
+        if raw_godown not in (None, ''):
+            godown = Godown.objects.filter(pk=raw_godown).first()
+            if godown is None:
+                return Response({'detail': 'That godown does not exist.'}, status=400)
+
+        raw_date = (data.get('return_date') or '').strip()
+        return_date = None
+        if raw_date:
+            from datetime import date as _date
+            try:
+                return_date = _date.fromisoformat(raw_date[:10])
+            except ValueError:
+                return Response({'detail': 'Return date must be YYYY-MM-DD.'}, status=400)
+
+        try:
+            sr = post_return(
+                sale=sale_id,
+                lines=data.get('lines') or [],
+                refund_method=refund_method,
+                refund_account=refund_account,
+                godown=godown,
+                reason=(data.get('reason') or ''),
+                user=request.user,
+                return_date=return_date,
+                request=request,
+            )
+        except ValidationError as exc:
+            detail = exc.detail.get('detail', exc.detail) if isinstance(exc.detail, dict) else exc.detail
+            if isinstance(detail, (list, tuple)):
+                detail = ' '.join(str(d) for d in detail)
+            return Response({'detail': str(detail)}, status=400)
+        return Response(self.get_serializer(sr).data, status=201)
+
+    @action(detail=False, methods=['get'], url_path='lookup')
+    def lookup_sale(self, request):
+        """Find a sale by invoice number and return its lines in the shape the
+        new-return form needs: product, sold qty, dispatched qty, already-
+        returned qty, and what's still open to return."""
+        from .returns import returnable_quantity, returned_quantity
+        invoice = (request.query_params.get('invoice') or '').strip()
+        if not invoice:
+            return Response({'detail': 'Give an invoice number.'}, status=400)
+        sale = (Sale.objects
+                .select_related('customer', 'godown', 'branch')
+                .prefetch_related('items__product')
+                .filter(invoice_number__iexact=invoice).first())
+        if sale is None:
+            return Response({'detail': f'No sale with invoice {invoice}.'}, status=404)
+        lines = []
+        for it in sale.items.all():
+            already = returned_quantity(it)
+            open_qty = returnable_quantity(it)
+            lines.append({
+                'id': it.id,
+                'product_name': it.product.name,
+                'product_unit': it.product.get_unit_display(),
+                'sold_quantity': it.quantity,
+                'delivered_quantity': it.delivered_quantity,
+                'already_returned': already,
+                'returnable_quantity': open_qty,
+                'unit_price': str(it.price_at_sale),
+            })
+        return Response({
+            'id': sale.id,
+            'invoice_number': sale.invoice_number,
+            'customer_name': sale.customer_name,
+            'customer_id': sale.customer_id,
+            'status': sale.status,
+            'branch_id': sale.branch_id,
+            'godown_id': sale.godown_id,
+            'godown_name': sale.godown.name if sale.godown else '',
+            'total_amount': str(sale.total_amount),
+            'items': lines,
+        })
+
+
+class SalesReturnListView(LoginRequiredMixin, UserPassesTestMixin, TemplateView):
+    template_name = 'sales/sales_return_list.html'
+    def test_func(self):
+        from apps.users.permissions import CanHandleSalesReturn
+        return CanHandleSalesReturn().has_permission(self.request, self)
+
+
+class SalesReturnCreateView(LoginRequiredMixin, UserPassesTestMixin, TemplateView):
+    template_name = 'sales/sales_return_form.html'
+    def test_func(self):
+        from apps.users.permissions import CanHandleSalesReturn
+        return CanHandleSalesReturn().has_permission(self.request, self)
+
+
+class SalesReturnDetailView(LoginRequiredMixin, UserPassesTestMixin, DetailView):
+    model = SalesReturn
+    template_name = 'sales/sales_return_detail.html'
+    context_object_name = 'sr'
+    def test_func(self):
+        from apps.users.permissions import CanHandleSalesReturn
+        return CanHandleSalesReturn().has_permission(self.request, self)
 
 
 from django.contrib.auth.decorators import login_required

@@ -129,6 +129,7 @@ adding another duplicate will not make two menus spring open at once.
             {% endcomment %}
             <li><a href="{% url 'finance:accounting_dashboard' %}" title="Vouchers, General Ledger, reports, chart of accounts and settings"><i class="bi bi-journal-bookmark-fill"></i> Accounting Home</a></li>
             <li><a href="{% url 'finance:sales_ledger' %}"><i class="bi bi-journal-check"></i> Sales Accounting</a></li>
+            <li><a href="{% url 'sales:sales_return_list' %}"><i class="bi bi-arrow-counterclockwise"></i> Sales Returns</a></li>
             <li><a href="{% url 'finance:profit_loss' %}"><i class="bi bi-graph-up"></i> Profit &amp; Loss</a></li>
             <li><a href="{% url 'finance:balance_sheet' %}"><i class="bi bi-clipboard-data"></i> Balance Sheet</a></li>
             <li><a href="{% url 'finance:cash_flow' %}"><i class="bi bi-arrow-left-right"></i> Cash Flow</a></li>

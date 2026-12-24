@@ -12,7 +12,9 @@ if not ADMIN_URL.endswith('/'):
     ADMIN_URL += '/'
 
 from apps.inventory.views import BranchViewSet, GodownViewSet, CategoryViewSet, ProductViewSet, StockViewSet, SupplierViewSet, PurchaseViewSet, StockTransferViewSet, PurchaseOrderViewSet, GoodsReceivedNoteViewSet, TruckViewSet, TruckAllocationViewSet, DriverViewSet, StockAdjustmentViewSet, TruckMaintenanceViewSet, TruckCostViewSet
-from apps.sales.views import SaleViewSet, SaleItemViewSet, TransactionViewSet, CustomerViewSet, VehicleViewSet, QuotationViewSet
+from apps.sales.views import (SaleViewSet, SaleItemViewSet, TransactionViewSet,
+                              CustomerViewSet, VehicleViewSet, QuotationViewSet,
+                              SalesReturnViewSet)
 from apps.finance.api_accounting import (
     AccountingAuditLogViewSet, AccountingReportViewSet, AccountingSettingsViewSet,
     CurrencyViewSet, ExchangeRateViewSet, FinancialYearViewSet, InvoiceViewSet,
@@ -62,6 +64,7 @@ router.register(r'users', UserViewSet)
 router.register(r'roles', GroupViewSet)
 router.register(r'permissions', PermissionViewSet)
 router.register(r'quotations', QuotationViewSet)
+router.register(r'sales-returns', SalesReturnViewSet)
 router.register(r'taxes', TaxPaymentViewSet)
 router.register(r'supplier-payments', SupplierPaymentViewSet)
 router.register(r'payment-receipts', PaymentReceiptViewSet)

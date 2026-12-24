@@ -1126,3 +1126,108 @@ class SalesListFiltersTest(TestCase):
 
     def test_credit_filter_still_works(self):
         self.assertIn('P-1', self.invoices('status=credit'))
+
+
+class SalesReturnTest(TestCase):
+    """A sales return reverses a dispatched sale — stock goes back, a Journal
+    voucher is posted — and refuses anything stupid (over-return, cancelled
+    sale, walk-in with a credit note)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command('create_roles', verbosity=0)
+
+    def setUp(self):
+        from apps.finance.vouchers import sync_chart_of_accounts
+        from apps.finance.models import LedgerAccount
+        from apps.inventory.models import Godown, Stock
+
+        self.accountant = User.objects.create_user(
+            username='sr_accountant', password='pw', role='accountant')
+        self.accountant.groups.add(Group.objects.get(name='Accountant'))
+
+        self.branch = Branch.objects.create(name='SR Main')
+        self.godown = Godown.default_for(self.branch)
+        self.category = Category.objects.create(name='SR Cement', commission_percentage=0)
+        self.product = Product.objects.create(
+            name='SR Cement 42.5', category=self.category,
+            price=Decimal('30000'), cost=Decimal('25000'), unit='Bags',
+        )
+        Stock.objects.get_or_create(product=self.product, godown=self.godown,
+                                    defaults={'branch': self.branch, 'quantity': 0})
+        self.customer = Customer.objects.create(name='Alpha Hardware')
+
+        sync_chart_of_accounts()
+        self.cash = LedgerAccount.objects.get(name='Main Cash Book')
+
+        self.sale = Sale.objects.create(
+            invoice_number='SR-INV-1', branch=self.branch, godown=self.godown,
+            customer=self.customer, customer_name=self.customer.name,
+            total_amount=Decimal('90000'), status='dispatched',
+            pi_number=next_pi(), user=self.accountant,
+        )
+        from apps.sales.models import SaleItem
+        self.item = SaleItem.objects.create(
+            sale=self.sale, product=self.product, quantity=3,
+            delivered_quantity=3, price_at_sale=Decimal('30000'),
+            subtotal=Decimal('90000'),
+        )
+
+    def _file(self, lines, method='cash', **extra):
+        self.client.force_login(self.accountant)
+        payload = {'sale': self.sale.id, 'lines': lines, 'refund_method': method,
+                   'refund_account': self.cash.id if method != 'credit' else None,
+                   'reason': 'test', **extra}
+        return self.client.post('/api/sales-returns/', payload, content_type='application/json')
+
+    def test_a_full_cash_refund_puts_stock_back_and_nets_out_revenue(self):
+        from apps.inventory.models import Stock
+        from apps.finance.models import GeneralLedgerEntry
+        from apps.sales.models import SalesReturn
+        res = self._file([{'sale_item': self.item.id, 'quantity': 3}], method='cash')
+        self.assertEqual(res.status_code, 201, res.content)
+        body = res.json()
+        self.assertEqual(body['status'], 'posted')
+        self.assertEqual(Decimal(body['total_amount']), Decimal('90000.00'))
+        # Stock back in the godown.
+        stock = Stock.objects.get(product=self.product, godown=self.godown)
+        self.assertEqual(stock.quantity, 3)
+        # Journal voucher posted — one debit on Sales Revenue, one credit on cash.
+        sr = SalesReturn.objects.get(pk=body['id'])
+        self.assertIsNotNone(sr.voucher)
+        gls = GeneralLedgerEntry.objects.filter(voucher=sr.voucher)
+        self.assertEqual(gls.count(), 2)
+
+    def test_a_credit_note_sits_on_the_customer_ledger(self):
+        res = self._file([{'sale_item': self.item.id, 'quantity': 2}], method='credit',
+                         refund_account=None)
+        self.assertEqual(res.status_code, 201, res.content)
+        from apps.sales.models import SalesReturn
+        sr = SalesReturn.objects.get(pk=res.json()['id'])
+        self.assertEqual(sr.refund_method, 'credit')
+        self.assertIsNone(sr.refund_account)
+        # Customer's ledger carries a credit — Dr Revenue 60000, Cr Customer 60000.
+        from apps.finance.models import GeneralLedgerEntry
+        customer_lines = GeneralLedgerEntry.objects.filter(
+            voucher=sr.voucher, account=self.customer.ledger)
+        self.assertEqual(customer_lines.count(), 1)
+        self.assertEqual(customer_lines.first().credit, Decimal('60000'))
+
+    def test_refuses_returning_more_than_was_dispatched(self):
+        res = self._file([{'sale_item': self.item.id, 'quantity': 4}])
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('only 3', res.json()['detail'])
+
+    def test_refuses_a_cancelled_sale(self):
+        self.sale.status = 'cancelled'
+        self.sale.save(update_fields=['status'])
+        res = self._file([{'sale_item': self.item.id, 'quantity': 1}])
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('cancelled', res.json()['detail'])
+
+    def test_second_return_sees_only_what_is_still_returnable(self):
+        self._file([{'sale_item': self.item.id, 'quantity': 2}])
+        # Only one unit of the original three is left to return.
+        res = self._file([{'sale_item': self.item.id, 'quantity': 2}])
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('only 1', res.json()['detail'])
