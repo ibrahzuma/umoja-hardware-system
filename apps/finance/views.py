@@ -903,6 +903,11 @@ class SalesLedgerViewSet(viewsets.ReadOnlyModelViewSet):
         entry.confirmed_amount = Decimal('0')
         entry.confirmed_method = ''
         entry.confirmed_account = None
+        # Even on credit, the invoice can carry its EFD RCT number — it rides
+        # on the Sales voucher and is searchable from the books.
+        raw_efd = (request.data.get('efd_rct_number') or '').strip()[:50]
+        if raw_efd:
+            entry.efd_rct_number = raw_efd
         document = request.FILES.get('invoice_document')
         if document is not None:
             entry.invoice_document = document
@@ -946,6 +951,7 @@ class SalesLedgerViewSet(viewsets.ReadOnlyModelViewSet):
             add_additional_receipt(
                 entry, request.user, method=method, account=account, amount=amount,
                 reference=(request.data.get('reference') or '').strip()[:100],
+                efd_rct_number=(request.data.get('efd_rct_number') or '').strip()[:50] or None,
                 request=request)
         except ValidationError as exc:
             detail = exc.detail.get('detail', exc.detail) if isinstance(exc.detail, dict) else exc.detail
@@ -1003,6 +1009,7 @@ class SalesLedgerViewSet(viewsets.ReadOnlyModelViewSet):
         entry.confirmed_method = method
         entry.confirmed_amount = amount
         entry.confirmed_reference = (request.data.get('reference') or '').strip()
+        entry.efd_rct_number = (request.data.get('efd_rct_number') or '').strip()[:50]
         entry.confirmed_account = account
         entry.confirmed_by = request.user
         entry.confirmed_at = now
@@ -1057,12 +1064,15 @@ class SalesLedgerViewSet(viewsets.ReadOnlyModelViewSet):
         if amount <= 0:
             return Response({'detail': 'A confirmed payment has to be more than nothing.'}, status=400)
 
+        raw_efd = request.data.get('efd_rct_number')
+        efd = raw_efd.strip()[:50] if isinstance(raw_efd, str) else None
         try:
             correct_posting(
                 entry, request.user, method=method, account=account, amount=amount,
                 reference=(request.data.get('reference') or '').strip()[:100],
                 reason=(request.data.get('reason') or ''),
-                document=request.FILES.get('invoice_document'), request=request)
+                document=request.FILES.get('invoice_document'), request=request,
+                efd_rct_number=efd)
         except ValidationError as exc:
             detail = exc.detail.get('detail', exc.detail) if isinstance(exc.detail, dict) else exc.detail
             return Response({'detail': str(detail)}, status=400)

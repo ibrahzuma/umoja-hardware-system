@@ -390,6 +390,11 @@ class SalesLedgerEntry(models.Model):
     extra_receipts = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     confirmed_reference = models.CharField(max_length=100, blank=True,
                                            help_text="Bank ref, transaction ID, cheque no")
+    # The EFD machine's receipt number for the money received against this
+    # invoice. Kept apart from `confirmed_reference` (a bank/mobile ref) so
+    # it can be searched on its own and copied onto the posted Sales voucher.
+    efd_rct_number = models.CharField(max_length=50, blank=True, db_index=True,
+                                      help_text="EFD RCT No. for this sale")
     # A posted sale later cancelled or deleted at the till stays in the books
     # (posting froze it). Accounts either reverse its voucher or say it really
     # happened — this records the second answer, so Accounting Home stops asking.

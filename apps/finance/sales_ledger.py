@@ -348,10 +348,15 @@ def post_to_books(entry, user, request=None, allow_repost=False):
         lines.append({'account': (customer or _ledger('liability', 'Customer Deposits')).id,
                       'side': 'credit', 'amount': str(over), 'narration': f'Paid over the invoice by {who}'})
 
+    header = {'invoice_number': entry.invoice_number}
+    # The EFD RCT number is per-invoice too, so it rides on the Sales voucher —
+    # the voucher register, the GL and the VAT report all read it off there.
+    if entry.efd_rct_number:
+        header['efd_number'] = entry.efd_rct_number
     voucher = post_voucher(
         'sales', entry.sale_date,
         f'Sale {entry.invoice_number} to {who} — posted from Sales Accounting',
-        lines, user, header={'invoice_number': entry.invoice_number},
+        lines, user, header=header,
         request=request, reference=entry.invoice_number, draft_only=True,
     )
     voucher.sales_entry = entry
@@ -365,7 +370,8 @@ def post_to_books(entry, user, request=None, allow_repost=False):
     return voucher
 
 
-def add_additional_receipt(entry, user, *, method, account, amount, reference='', request=None):
+def add_additional_receipt(entry, user, *, method, account, amount, reference='', request=None,
+                           efd_rct_number=None):
     """Record a second (or third…) payment received against an already-posted sale.
 
     The till sometimes takes one invoice as two payments into two different
@@ -451,6 +457,8 @@ def add_additional_receipt(entry, user, *, method, account, amount, reference=''
         # counted on its own voucher, on its own day.
         if not entry.confirmed_method:
             entry.confirmed_method = method
+        if efd_rct_number:
+            entry.efd_rct_number = efd_rct_number
         stamp = timezone.localtime().strftime('%Y-%m-%d %H:%M')
         actor = user.get_full_name() or user.username
         line = (f"[{stamp}] Additional receipt by {actor}: "
@@ -463,7 +471,7 @@ def add_additional_receipt(entry, user, *, method, account, amount, reference=''
 
 
 def correct_posting(entry, user, *, method, account, amount, reference='', reason='',
-                    document=None, request=None):
+                    document=None, request=None, efd_rct_number=None):
     """Fix a posted sale's payment: the wrong cash book or bank, the wrong
     method, the wrong amount.
 
@@ -499,10 +507,12 @@ def correct_posting(entry, user, *, method, account, amount, reference='', reaso
     # A "correction" that changes nothing would still reverse the voucher and
     # post an identical one, filling the cash and bank books with pairs that
     # cancel out. Refuse it instead.
+    new_efd = entry.efd_rct_number if efd_rct_number is None else efd_rct_number
     if (document is None and method == entry.confirmed_method
             and Decimal(str(amount)) == (entry.confirmed_amount or Decimal('0'))
             and getattr(account, 'pk', account) == entry.confirmed_account_id
-            and (reference or '') == (entry.confirmed_reference or '')):
+            and (reference or '') == (entry.confirmed_reference or '')
+            and (new_efd or '') == (entry.efd_rct_number or '')):
         raise ValidationError({'detail': 'Nothing has changed — the method, amount, account and '
                                          'reference are the same as what is already posted.'})
 
@@ -522,6 +532,8 @@ def correct_posting(entry, user, *, method, account, amount, reference='', reaso
         entry.confirmed_amount = amount
         entry.confirmed_account = account
         entry.confirmed_reference = reference
+        if efd_rct_number is not None:
+            entry.efd_rct_number = efd_rct_number
         if document is not None:
             entry.invoice_document = document
         stamp = timezone.localtime().strftime('%Y-%m-%d %H:%M')

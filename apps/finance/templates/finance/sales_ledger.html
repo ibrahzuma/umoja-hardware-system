@@ -231,6 +231,12 @@
                         <input type="text" class="form-control" id="confirmReference"
                             placeholder="Bank ref, transaction ID, cheque no">
                     </div>
+                    <div class="mb-3">
+                        <label class="form-label">EFD RCT No. <span class="text-muted small">(optional)</span></label>
+                        <input type="text" class="form-control" id="confirmEfdRct"
+                            maxlength="50" placeholder="EFD receipt number">
+                        <small class="text-muted">Rides on the posted Sales voucher — searchable in the General Ledger.</small>
+                    </div>
                     </div>
                     <div class="mb-3" id="confirmFileWrap">
                         <label class="form-label">Invoice Attachment <span class="text-muted small">(optional)</span></label>
@@ -623,6 +629,7 @@
             ? 'Currently posted into ' + e.confirmed_account_name + '.'
             : 'Pick the cash book or bank account the money really went into.';
         document.getElementById('confirmReference').value = e.confirmed_reference || '';
+        document.getElementById('confirmEfdRct').value = e.efd_rct_number || '';
         document.getElementById('confirmFile').value = '';
         if (!confirmModal) {
             confirmModal = new bootstrap.Modal(document.getElementById('confirmModal'));
@@ -650,6 +657,7 @@
             ? 'The seller recorded it as received into ' + till.name + '.'
             : 'The seller did not say — pick the cash book or bank account the books debit.';
         document.getElementById('confirmReference').value = '';
+        document.getElementById('confirmEfdRct').value = e.efd_rct_number || '';
         document.getElementById('confirmFile').value = '';
         if (!confirmModal) {
             confirmModal = new bootstrap.Modal(document.getElementById('confirmModal'));
@@ -673,6 +681,7 @@
             body.append('amount', document.getElementById('confirmAmount').value);
             body.append('account', document.getElementById('confirmAccount').value);
             body.append('reference', document.getElementById('confirmReference').value);
+            body.append('efd_rct_number', document.getElementById('confirmEfdRct').value);
             body.append('reason', reason);
             if (file) body.append('invoice_document', file);
             try {
@@ -700,10 +709,11 @@
 
         if (mode === 'addReceipt') {
             const body = {
-                method:    document.getElementById('confirmMethod').value,
-                amount:    document.getElementById('confirmAmount').value,
-                account:   document.getElementById('confirmAccount').value,
-                reference: document.getElementById('confirmReference').value,
+                method:         document.getElementById('confirmMethod').value,
+                amount:         document.getElementById('confirmAmount').value,
+                account:        document.getElementById('confirmAccount').value,
+                reference:      document.getElementById('confirmReference').value,
+                efd_rct_number: document.getElementById('confirmEfdRct').value,
             };
             try {
                 const res = await fetch('/api/sales-ledger/' + id + '/add_receipt/', {
@@ -731,6 +741,7 @@
         if (document.getElementById('onCredit').checked) {
             const body = new FormData();
             body.append('on_credit', '1');
+            body.append('efd_rct_number', document.getElementById('confirmEfdRct').value);
             if (file) body.append('invoice_document', file);
             try {
                 const res = await fetch('/api/sales-ledger/' + id + '/post_entry/', {
@@ -757,6 +768,7 @@
         body.append('amount', document.getElementById('confirmAmount').value);
         body.append('account', document.getElementById('confirmAccount').value);
         body.append('reference', document.getElementById('confirmReference').value);
+        body.append('efd_rct_number', document.getElementById('confirmEfdRct').value);
         if (file) body.append('invoice_document', file);
 
         try {
@@ -797,6 +809,8 @@
         document.getElementById('addReceiptPosted').innerText =
             'TZS ' + Math.round(e.confirmed_amount || 0).toLocaleString();
         document.getElementById('confirmReference').value = '';
+        // Each receipt can carry its own EFD RCT number.
+        document.getElementById('confirmEfdRct').value = '';
         document.getElementById('confirmFile').value = '';
         if (!confirmModal) {
             confirmModal = new bootstrap.Modal(document.getElementById('confirmModal'));
